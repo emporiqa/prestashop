@@ -3,7 +3,7 @@
 global $_MODULE;
 $_MODULE = [];
 $_MODULE['<{emporiqa}prestashop>emporiqa_9818c04ae9afa1d0d5dbaca5095a949c'] = 'Emporiqa';
-$_MODULE['<{emporiqa}prestashop>emporiqa_d09f721a30c30361d6bdbfbc99dc8051'] = 'Fügt Ihrem Shop den KI-Shop-Assistenten von Emporiqa hinzu: Er beantwortet die Fragen Ihrer Kunden, empfiehlt Artikel aus Ihrem Katalog und begleitet sie bis zur Kasse.';
+$_MODULE['<{emporiqa}prestashop>emporiqa_b8a4ca2d45a171b45ccfe5db5efaed83'] = 'Fügt Ihrem Shop den KI-Shop-Assistenten von Emporiqa hinzu. Er findet für Ihre Kunden Artikel aus Ihrem Katalog, legt sie in den Warenkorb und beantwortet Fragen anhand Ihrer Seiten.';
 $_MODULE['<{emporiqa}prestashop>emporiqa_7f699eb24865a24a3bd1e270e84a42d3'] = 'Möchten Sie Emporiqa wirklich deinstallieren? Alle Einstellungen werden gelöscht.';
 $_MODULE['<{emporiqa}prestashop>emporiqa_68fe12fce50c3686c071d17734f2d9a3'] = 'Emporiqa benötigt PHP 8.0 oder neuer.';
 $_MODULE['<{emporiqa}prestashop>emporiqa_390e6f4cb189bfafbd6b14bdcf612eb5'] = 'Ungültige Store ID.';
@@ -86,7 +86,7 @@ $_MODULE['<{emporiqa}prestashop>configure_1feafb67c1da8183793afe1f61bce2f4'] = '
 $_MODULE['<{emporiqa}prestashop>configure_880b8461cba2e295e1828be8d6eedb0a'] = 'Neu verbinden';
 $_MODULE['<{emporiqa}prestashop>configure_b36be10f540cc61e9265938e0d69076d'] = 'Verbinden Sie nur neu, wenn Emporiqa oder diese Seite Sie dazu auffordert. Ihr Connection Secret wird dabei automatisch ersetzt.';
 $_MODULE['<{emporiqa}prestashop>configure_2994271e7b585231ae959dba6413537d'] = 'Ein Klick verbindet Ihren Shop mit Emporiqa';
-$_MODULE['<{emporiqa}prestashop>configure_ede1ec71e3e8cf1cbd478f5a626de70e'] = 'Wir melden Sie an, verknüpfen diesen Shop und senden ein neues Connection Secret zurück. Kopieren und Einfügen ist nicht nötig.';
+$_MODULE['<{emporiqa}prestashop>configure_396deb530958f640b7a5c3a16ba1a388'] = 'Wir melden Sie an, verknüpfen diesen Shop und senden ein neues Connection Secret zurück. Kopieren und Einfügen ist nicht nötig.';
 $_MODULE['<{emporiqa}prestashop>configure_cb7841ec57771b8f75e452e3f1b11df5'] = 'Die Verbindung mit einem Klick erfordert HTTPS. Aktivieren Sie SSL unter „Shop-Einstellungen > Allgemein“ oder fügen Sie Ihre Zugangsdaten unten unter „Zugangsdaten manuell bearbeiten“ ein.';
 $_MODULE['<{emporiqa}prestashop>configure_dafd9d968eaf80e9365cd532c3e450b9'] = 'Mit Emporiqa verbinden';
 $_MODULE['<{emporiqa}prestashop>configure_faa0e80b2b4692a925a2920615e32e68'] = 'Zugangsdaten manuell bearbeiten';

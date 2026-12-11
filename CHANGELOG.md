@@ -10,6 +10,47 @@ changelog, which left 1.2.5 through 1.2.8 with no recorded rationale even though
 the work was real. Upgrade scripts exist for 1.2.0, 1.2.3, 1.2.4, 1.3.0,
 1.3.1 and 1.3.3 only; the other releases need no data migration.
 
+## [1.5.0] - 2026-12-11
+
+For PrestaShop 8.1 to 9.2. Needs PHP 8.0 or newer. Includes the changes
+prepared for 1.4.1, which was never released.
+
+### Added
+- An `orders_by_email` action for Emporiqa (`controllers/front/action.php`,
+  `?key=orders_by_email`), on the same signed endpoint and replay window
+  as `customer_info`, so your team sees a customer's orders next to their
+  email in Emporiqa without asking for an order reference. Given an email
+  address, it answers the 10 newest orders placed with it in the shops you
+  sync, at most two years back (reference, date, status, status in the
+  order's language, total paid, currency). These are exactly the orders
+  Order status opens with that email: the order's customer email equal to
+  it, case aside, never a partial match (`%` and `_` are plain
+  characters), guest and account orders alike. A split checkout is one
+  order. Never a name, an address, a customer or order ID, or the email
+  itself. Limited to 10 calls per email address and 300 per shop in 10
+  minutes, counted apart from Order status. Emporiqa calls it only for
+  stores whose owner switches order lookups by email address on.
+- Every signed answer of the actions endpoint names the module version
+  (`X-Emporiqa-Plugin-Version`, as sync requests already did), the
+  connection check included, so Emporiqa knows which actions your shop
+  answers without waiting for a sync. Unsigned answers do not carry it.
+
+### Changed
+- A clearer module description in the Module Manager, and clearer wording
+  on the one-click Connect step and the chat page snippet (English,
+  French and German).
+- README (English and French): the product tour link, your team's inbox
+  in the Emporiqa dashboard, and a link to the pricing page in place of
+  the listed rates.
+
+### Fixed
+- A failed action wrote the error's message to the PrestaShop log, and a
+  database error quotes its query, which can hold a shopper's email or
+  order reference. The log now keeps only the error's type, code, file and
+  line.
+
+No upgrade script; nothing is migrated.
+
 ## [1.4.0] - 2026-11-09
 
 For PrestaShop 8.1 to 9.2. Needs PHP 8.0 or newer.

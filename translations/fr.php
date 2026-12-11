@@ -3,7 +3,7 @@
 global $_MODULE;
 $_MODULE = [];
 $_MODULE['<{emporiqa}prestashop>emporiqa_9818c04ae9afa1d0d5dbaca5095a949c'] = 'Emporiqa';
-$_MODULE['<{emporiqa}prestashop>emporiqa_d09f721a30c30361d6bdbfbc99dc8051'] = 'Ajoute l\'assistant de boutique IA Emporiqa à votre site : il répond à vos clients, leur recommande des produits de votre catalogue et les accompagne jusqu\'au paiement.';
+$_MODULE['<{emporiqa}prestashop>emporiqa_b8a4ca2d45a171b45ccfe5db5efaed83'] = 'Ajoute l\'assistant de boutique IA Emporiqa à votre boutique. Il trouve pour vos clients les produits de votre catalogue, les ajoute au panier et répond aux questions à partir de vos pages.';
 $_MODULE['<{emporiqa}prestashop>emporiqa_7f699eb24865a24a3bd1e270e84a42d3'] = 'Voulez-vous vraiment désinstaller Emporiqa ? Toute la configuration sera supprimée.';
 $_MODULE['<{emporiqa}prestashop>emporiqa_68fe12fce50c3686c071d17734f2d9a3'] = 'Emporiqa nécessite PHP 8.0 ou plus récent.';
 $_MODULE['<{emporiqa}prestashop>emporiqa_390e6f4cb189bfafbd6b14bdcf612eb5'] = 'Store ID invalide.';
@@ -86,7 +86,7 @@ $_MODULE['<{emporiqa}prestashop>configure_1feafb67c1da8183793afe1f61bce2f4'] = '
 $_MODULE['<{emporiqa}prestashop>configure_880b8461cba2e295e1828be8d6eedb0a'] = 'Reconnecter';
 $_MODULE['<{emporiqa}prestashop>configure_b36be10f540cc61e9265938e0d69076d'] = 'Ne reconnectez que si Emporiqa ou cette page vous le demande. Votre Connection Secret est alors remplacé automatiquement.';
 $_MODULE['<{emporiqa}prestashop>configure_2994271e7b585231ae959dba6413537d'] = 'Connectez-vous à Emporiqa en un clic';
-$_MODULE['<{emporiqa}prestashop>configure_ede1ec71e3e8cf1cbd478f5a626de70e'] = 'Nous vous connectons, relions cette boutique et renvoyons un nouveau Connection Secret. Rien à copier-coller.';
+$_MODULE['<{emporiqa}prestashop>configure_396deb530958f640b7a5c3a16ba1a388'] = 'Nous vous connectons, relions cette boutique et renvoyons un nouveau Connection Secret. Vous n\'avez rien à coller.';
 $_MODULE['<{emporiqa}prestashop>configure_cb7841ec57771b8f75e452e3f1b11df5'] = 'La connexion en un clic nécessite le HTTPS. Activez le SSL dans Paramètres de la boutique > Paramètres généraux, ou collez vos identifiants sous Modifier les identifiants manuellement ci-dessous.';
 $_MODULE['<{emporiqa}prestashop>configure_dafd9d968eaf80e9365cd532c3e450b9'] = 'Se connecter à Emporiqa';
 $_MODULE['<{emporiqa}prestashop>configure_faa0e80b2b4692a925a2920615e32e68'] = 'Modifier les identifiants manuellement';
@@ -160,7 +160,7 @@ $_MODULE['<{emporiqa}prestashop>configure_d6726ccbdf2d02856a02a23f85a6caa4'] = '
 $_MODULE['<{emporiqa}prestashop>configure_cb7c45483fb2192eaafd86c6c2e31371'] = 'Les liens et la page de chat que vous collez dans vos pages ouvrent votre assistant de boutique IA. Un lien de question envoie sa question en un clic.';
 $_MODULE['<{emporiqa}prestashop>configure_a858177ba1b627be5a2621b15380570f'] = 'Lien de question';
 $_MODULE['<{emporiqa}prestashop>configure_9a8e8bc87f6f57dc7f0a278e76cc9ba6'] = 'Lien qui ouvre le chat';
-$_MODULE['<{emporiqa}prestashop>configure_3037d90f154ae0f05dfc59f576b962ca'] = 'Page de chat : le chat s\'affiche dans la page plutôt que dans le coin de l\'écran';
+$_MODULE['<{emporiqa}prestashop>configure_3037d90f154ae0f05dfc59f576b962ca'] = 'Page de chat : le chat s\'affiche dans la page au lieu du coin de l\'écran';
 $_MODULE['<{emporiqa}prestashop>configure_8b77c41b77d31a0f37bd746bdbd0e280'] = 'Où les coller :';
 $_MODULE['<{emporiqa}prestashop>configure_425a5f6db36241dfae4cbfecfed93973'] = 'une page CMS (Apparence > Pages) ou une description de produit, dans la vue Code source de l\'éditeur. Les deux conservent ces liens et la page de chat.';
 $_MODULE['<{emporiqa}prestashop>configure_d451b597d222ab616668898cba5ce2d1'] = 'Les questions sont envoyées tout de suite lorsque votre boutique figure sous Site lock dans Emporiqa (Settings > Security) ; sinon, elles sont préremplies et le client n\'a plus qu\'à les envoyer.';

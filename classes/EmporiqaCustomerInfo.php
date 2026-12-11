@@ -117,9 +117,7 @@ class EmporiqaCustomerInfo
     }
 
     /**
-     * The customer's newest placed orders in the synced shops, one per
-     * reference (a split checkout is one purchase, as in Order status: its
-     * newest order's status, the total of all of them), newest first.
+     * The customer's newest placed orders in the synced shops, newest first.
      *
      * @param int $customerId
      * @param int[] $shopIds
@@ -139,11 +137,27 @@ class EmporiqaCustomerInfo
             . ' ORDER BY `date_add` DESC, `id_order` DESC LIMIT ' . (self::MAX_ORDERS * 5),
         );
 
+        return self::purchases($rows ?: [], self::MAX_ORDERS);
+    }
+
+    /**
+     * Order rows (id_order, reference), newest first, as at most $max
+     * purchases, one per reference (a split checkout is one purchase, as in
+     * Order status: its newest order's status, the total of all of them).
+     * Shared with orders_by_email.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param int $max
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function purchases(array $rows, $max)
+    {
         $byReference = [];
-        foreach ($rows ?: [] as $row) {
+        foreach ($rows as $row) {
             $reference = (string) $row['reference'];
             $key = $reference !== '' ? $reference : '#' . (int) $row['id_order'];
-            if (!isset($byReference[$key]) && count($byReference) >= self::MAX_ORDERS) {
+            if (!isset($byReference[$key]) && count($byReference) >= $max) {
                 continue;
             }
             $byReference[$key][] = (int) $row['id_order'];
@@ -151,7 +165,7 @@ class EmporiqaCustomerInfo
 
         $orders = [];
         foreach ($byReference as $ids) {
-            $entry = $this->order($ids);
+            $entry = self::purchase($ids);
             if ($entry !== null) {
                 $orders[] = $entry;
             }
@@ -167,7 +181,7 @@ class EmporiqaCustomerInfo
      *
      * @return array<string, mixed>|null
      */
-    private function order(array $ids)
+    private static function purchase(array $ids)
     {
         $order = new Order((int) $ids[0]);
         if (!Validate::isLoadedObject($order)) {

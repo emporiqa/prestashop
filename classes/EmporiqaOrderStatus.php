@@ -315,8 +315,22 @@ class EmporiqaOrderStatus
         }
         $customer = new Customer((int) $order->id_customer);
 
-        return Validate::isLoadedObject($customer)
-            && Tools::strtolower((string) $customer->email) === Tools::strtolower($email);
+        return Validate::isLoadedObject($customer) && self::emailMatches((string) $customer->email, $email);
+    }
+
+    /**
+     * Whether an order's customer email is the one given: equal, case aside.
+     * orders_by_email re-checks what the database matched with this, so it
+     * lists exactly the orders this action opens.
+     *
+     * @param string $orderEmail
+     * @param string $email
+     *
+     * @return bool
+     */
+    public static function emailMatches($orderEmail, $email)
+    {
+        return $email !== '' && Tools::strtolower((string) $orderEmail) === Tools::strtolower((string) $email);
     }
 
     /**

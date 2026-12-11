@@ -10,7 +10,8 @@
  *   running the action or counting against the limits again;
  * - a call over a limit is a signed 429 rate_limited naming the scope, with
  *   Retry-After;
- * - a failure is a signed 500 that says nothing about it;
+ * - a failure is a signed 500 that says nothing about it, and the shop log
+ *   keeps its class, code, file and line, never its message;
  * - `customer_info` goes through the same guards to its own action and its
  *   own limits, and its rule must match its key too.
  *
@@ -24,6 +25,11 @@
  * @license   https://opensource.org/licenses/AFL-3.0 Academic Free License version 3.0
  */
 define('_PS_VERSION_', '8.1.0');
+
+class Emporiqa
+{
+    public const VERSION = '9.9.9';
+}
 
 class Sent extends Exception
 {
@@ -256,7 +262,9 @@ echo "Scenario 5: a failure says nothing about it\n";
 EmporiqaCustomerPrices::$throw = true;
 $sent = post(['request_id' => 'req-3'] + $request);
 check('a signed 500', $sent[0] === 500 && $sent[1] === '{"status":"error","message_code":"internal"}' && signedOk($sent, 'req-3'));
-check('the detail goes to the shop log only', strpos(implode(' ', PrestaShopLogger::$lines), 'secret detail') !== false);
+$log = implode(' ', PrestaShopLogger::$lines);
+check('the shop log names the class and line, never the message', strpos($log, 'customer_prices failed: RuntimeException (code 0) at CustomerPricesEndpointTest.php:') !== false
+    && strpos($log, 'secret detail') === false);
 
 echo "Scenario 6: customer_info has its own action and limits\n";
 EmporiqaCustomerPrices::$throw = false;

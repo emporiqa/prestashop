@@ -10,8 +10,13 @@
  *   ?key=customer_prices  what a signed-in customer pays, signed the same way
  *   ?key=customer_info    who a signed-in customer is and their newest orders,
  *                         signed the same way
+ *   ?key=orders_by_email  the newest orders placed with one email address, for
+ *                         the store's team, signed the same way
  *   ?key=verify           the origin proof during one-click connect, and the
  *                         signed endpoint challenge
+ *
+ * Every signed answer names the module version (X-Emporiqa-Plugin-Version);
+ * the unsigned ones (401, 503, the origin proof) do not.
  *
  * It lives here, not in the controller, because it needs PHP 8.0 and the
  * controller must still parse on PHP 7 to answer there.
@@ -88,7 +93,7 @@ class EmporiqaActionEndpoint
             $this->answerChallenge($payload, $requestId);
         }
 
-        if (!in_array($key, ['order_status', 'customer_prices', 'customer_info'], true) || $payload['rule'] !== $key) {
+        if (!in_array($key, ['order_status', 'customer_prices', 'customer_info', 'orders_by_email'], true) || $payload['rule'] !== $key) {
             $this->respond(404, ['status' => 'error', 'message_code' => 'disabled'], $requestId);
         }
 
@@ -105,6 +110,8 @@ class EmporiqaActionEndpoint
                 $limited = EmporiqaCustomerPrices::rateLimitHit($payload, $shopId);
             } elseif ($key === 'customer_info') {
                 $limited = EmporiqaCustomerInfo::rateLimitHit($payload, $shopId);
+            } elseif ($key === 'orders_by_email') {
+                $limited = EmporiqaOrdersByEmail::rateLimitHit($payload, $shopId);
             } else {
                 $limited = EmporiqaOrderStatus::rateLimitHit(
                     EmporiqaOrderStatus::field($payload, 'order_number'),
@@ -125,13 +132,22 @@ class EmporiqaActionEndpoint
                 $action = new EmporiqaCustomerPrices($this->context);
             } elseif ($key === 'customer_info') {
                 $action = new EmporiqaCustomerInfo($this->context);
+            } elseif ($key === 'orders_by_email') {
+                $action = new EmporiqaOrdersByEmail($this->context);
             } else {
                 $action = new EmporiqaOrderStatus($this->context);
             }
             $encoded = (string) EmporiqaJsonResponse::encode($action->handle($payload), self::JSON_FLAGS);
             EmporiqaOrderStatus::remember($requestId, 200, $encoded);
         } catch (Throwable $e) {
-            PrestaShopLogger::addLog('[Emporiqa] ' . $key . ' failed: ' . $e->getMessage(), 3, null, 'Emporiqa');
+            // Never the message: a database error quotes its query, which can hold an email or order number.
+            PrestaShopLogger::addLog(
+                '[Emporiqa] ' . $key . ' failed: ' . get_class($e) . ' (code ' . $e->getCode() . ') at '
+                . basename($e->getFile()) . ':' . $e->getLine(),
+                3,
+                null,
+                'Emporiqa',
+            );
             $this->respond(500, ['status' => 'error', 'message_code' => 'internal'], $requestId);
         }
 
@@ -193,7 +209,7 @@ class EmporiqaActionEndpoint
      * Send and exit.
      *
      * @param array|string $envelope an array is encoded; a string is an already encoded body (a remembered answer)
-     * @param string|null $requestId when set, the answer carries X-Emporiqa-Response-Signature
+     * @param string|null $requestId when set, the answer carries X-Emporiqa-Response-Signature and X-Emporiqa-Plugin-Version
      * @param string[] $headers extra response headers
      */
     private function respond($httpCode, $envelope, $requestId = null, array $headers = [])
@@ -202,6 +218,7 @@ class EmporiqaActionEndpoint
         if ($requestId !== null) {
             $key = EmporiqaSignatureHelper::deriveKey($this->secret, EmporiqaSignatureHelper::LABEL_RESPONSE, $this->storeId);
             $headers[] = 'X-Emporiqa-Response-Signature: ' . EmporiqaSignatureHelper::buildHeader($key, $requestId . '.' . $body);
+            $headers[] = 'X-Emporiqa-Plugin-Version: prestashop/' . Emporiqa::VERSION;
         }
         EmporiqaJsonResponse::send($httpCode, $body, $headers);
     }
