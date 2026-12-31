@@ -6,6 +6,10 @@
  * Failures are kept per page (after_id): a successful retry of the failed
  * page clears its mark, a success on any other page never does.
  *
+ * Also: a batch is loaded and sent under a named database lock that the send
+ * of a saved product waits for. Without it a product edited or deleted while
+ * its batch is on the way goes out first, and the older copy arrives last.
+ *
  * Self-contained (no PHPUnit, no PrestaShop): PS classes are stubbed below,
  * then the real EmporiqaSyncService is loaded and driven through
  * initSync → processBatch → completeSync.
@@ -18,6 +22,7 @@
  */
 define('_PS_VERSION_', '8.1.0');
 define('_DB_PREFIX_', 'ps_');
+define('_DB_NAME_', 'shop');
 
 function pSQL($string)
 {
@@ -84,8 +89,17 @@ class Db
         return self::$instance;
     }
 
-    public function getValue($sql)
+    /** @var string[] the named locks asked for and released, and the sends between them */
+    public static $locks = [];
+
+    public function getValue($sql, $useCache = true)
     {
+        if (is_string($sql) && preg_match('/^SELECT (GET|RELEASE)_LOCK/', $sql, $m)) {
+            self::$locks[] = $m[1] . ($useCache ? ' cached' : '');
+
+            return 1;
+        }
+
         return $this->value;
     }
 
@@ -161,6 +175,8 @@ class EmporiqaWebhookClient
 
     public function sendBatchEvents($events, $timeout = 30)
     {
+        Db::$locks[] = 'send';
+
         return $this->sendBatchReturn;
     }
 
@@ -214,6 +230,11 @@ class EmporiqaChannelResolver
     public static function visibleProductCondition($alias = 'ps')
     {
         return $alias . '.active = 1';
+    }
+
+    public function loadProduct($productId)
+    {
+        return new Product($productId);
     }
 }
 
@@ -443,6 +464,33 @@ $service->processBatch('products', $sessionId, 0);
 $complete = $service->completeSync('products', $sessionId);
 check('completeSync refuses', empty($complete['success']));
 check('completeSyncSession NOT called', count($client->completeCalls) === 0);
+
+// ---------------------------------------------------------------------------
+// Scenario 11: what is saved while a batch is on the way goes out after it
+// ---------------------------------------------------------------------------
+
+echo "Scenario 11: a batch is sent under the lock a saved product waits for\n";
+list($service, $client) = freshService();
+$sessionId = initProductSession($service);
+Db::getInstance()->rows = [['id_product' => 1]];
+Db::$locks = [];
+$service->processBatch('products', $sessionId, 0);
+check('locked, sent, released, and never answered from the query cache', Db::$locks === ['GET', 'send', 'RELEASE']);
+
+list($service, $client) = freshService();
+$formatter = new EmporiqaProductFormatter();
+$formatter->throwOnFormat = new Exception('stub fatal');
+$service = new EmporiqaSyncService($client, $formatter, new EmporiqaPageFormatter(), new EmporiqaChannelResolver());
+Db::getInstance()->rows = [['id_product' => 1]];
+Db::$locks = [];
+try {
+    $service->processBatch('products', 'x', 0);
+} catch (Exception $e) {
+    check('released when the batch dies', Db::$locks === ['GET', 'RELEASE']);
+}
+Db::$locks = [];
+EmporiqaSyncService::waitForRunningBatch();
+check('a saved product only waits', Db::$locks === ['GET', 'RELEASE']);
 
 // ---------------------------------------------------------------------------
 

@@ -23,6 +23,12 @@ class EmporiqaChannelResolver
     private static $shopNames;
     private static $shopContexts;
 
+    /** @var array<int, Shop> the shops eachShop() has switched to */
+    private static $shops = [];
+
+    /** @var bool see listEveryShop() */
+    private static $everyShopListed = false;
+
     /** @var Context */
     private $context;
 
@@ -128,7 +134,9 @@ class EmporiqaChannelResolver
         // Shop::getShops is cached by PrestaShop for the request and carries
         // the names and main URLs, so no Shop object is loaded per shop. It
         // already leaves out deleted shops (and inactive ones with true).
-        $shops = Shop::getShops(true);
+        $shops = $this->inAllShops(function () {
+            return Shop::getShops(true);
+        });
         ksort($shops);
 
         $mapping = [];
@@ -204,13 +212,158 @@ class EmporiqaChannelResolver
         $enabledLanguages = EmporiqaLanguageHelper::getEnabledLanguages();
         $contexts = [];
 
-        foreach ($this->getMapping() as $shopId => $channelKey) {
-            $contexts[$channelKey] = $this->buildShopContext($shopId, $channelKey, $enabledLanguages);
+        $shops = array_map(function ($shopId) {
+            return ['shop_id' => $shopId];
+        }, array_flip($this->getMapping()));
+        foreach ($this->eachShop($shops) as $channelKey => $shop) {
+            $contexts[$channelKey] = $this->buildShopContext($shop['shop_id'], $channelKey, $enabledLanguages);
         }
 
         self::$shopContexts = $contexts;
 
         return self::$shopContexts;
+    }
+
+    /**
+     * Go through $contexts with each one's shop as PrestaShop's current one:
+     * prices, exchange rates and settings are then that shop's, whichever
+     * shop is chosen in the back office. The choice is put back when the loop
+     * ends, by a return or an error too.
+     *
+     * @param array<int|string, array> $contexts any key => array with a shop_id
+     *
+     * @return Generator<int|string, array>
+     */
+    public function eachShop(array $contexts)
+    {
+        if (!Shop::isFeatureActive()) {
+            yield from $contexts;
+
+            return;
+        }
+
+        $chosen = [Shop::getContext(), self::contextId(), $this->context->shop];
+        $limited = $this->listEveryShop();
+        try {
+            foreach ($contexts as $channelKey => $ctx) {
+                $shopId = (int) $ctx['shop_id'];
+                if (!isset(self::$shops[$shopId])) {
+                    self::$shops[$shopId] = new Shop($shopId);
+                }
+                $this->switchShop(Shop::CONTEXT_SHOP, $shopId, self::$shops[$shopId]);
+                yield $channelKey => $ctx;
+            }
+        } finally {
+            $this->listOwnShops($limited);
+            $this->switchShop(...$chosen);
+        }
+    }
+
+    /**
+     * Run $read with "All shops" chosen, then put the choice back.
+     *
+     * @param callable $read
+     *
+     * @return mixed what $read returns
+     */
+    public function inAllShops(callable $read)
+    {
+        if (!Shop::isFeatureActive()) {
+            return $read();
+        }
+
+        $chosen = [Shop::getContext(), self::contextId()];
+        $limited = $this->listEveryShop();
+        Shop::setContext(Shop::CONTEXT_ALL);
+        try {
+            return $read();
+        } finally {
+            $this->listOwnShops($limited);
+            Shop::setContext(...$chosen);
+        }
+    }
+
+    /**
+     * PrestaShop's list of shops leaves out those the signed-in employee may
+     * not manage, and what is not sent is removed from those shops' chats. So
+     * the list is read once more without the employee.
+     *
+     * @return Employee|null the employee whose list listOwnShops() puts back
+     */
+    private function listEveryShop()
+    {
+        $employee = $this->context->employee ?? null;
+        if (self::$everyShopListed || !$employee || $employee->isSuperAdmin()) {
+            return null;
+        }
+        $this->context->employee = null;
+        Shop::cacheShops(true);
+        $this->context->employee = $employee;
+        self::$everyShopListed = true;
+
+        return $employee;
+    }
+
+    /**
+     * @param Employee|null $employee what listEveryShop() returned
+     */
+    private function listOwnShops($employee)
+    {
+        if ($employee) {
+            self::$everyShopListed = false;
+            Shop::cacheShops(true);
+        }
+    }
+
+    /**
+     * @param int $type a Shop::CONTEXT_* value
+     * @param int|null $id the shop's or shop group's id
+     * @param Shop $shop
+     */
+    private function switchShop($type, $id, $shop)
+    {
+        if (Shop::getContext() === $type && self::contextId() === $id && (int) $this->context->shop->id === (int) $shop->id) {
+            return;
+        }
+        $ecotaxRules = Configuration::get('PS_ECOTAX_TAX_RULES_GROUP_ID');
+        Shop::setContext($type, $id);
+        $this->context->shop = $shop;
+        // What PrestaShop keeps for the whole request from the first shop that
+        // asked: exchange rates, the visitor group, the address taxes are
+        // calculated for, the rounding and the ecotax rule.
+        Currency::resetStaticCache();
+        Group::clearCachedValues();
+        Cache::clean('Address::initialize_*');
+        Tools::$round_mode = null;
+        if (Configuration::get('PS_ECOTAX_TAX_RULES_GROUP_ID') !== $ecotaxRules) {
+            Product::resetStaticCache();
+        }
+    }
+
+    /**
+     * @return int|null the chosen shop or shop group, null for all shops
+     */
+    private static function contextId()
+    {
+        return Shop::getContextShopID() ?: Shop::getContextShopGroupID();
+    }
+
+    /**
+     * The product as the first synced shop that shows it has it. Loaded in a
+     * shop that does not sell it, a product is switched off and not for sale.
+     * Shown in no synced shop: as the chosen shop has it.
+     *
+     * @param int $productId
+     *
+     * @return Product
+     */
+    public function loadProduct($productId)
+    {
+        $shopIds = Shop::isFeatureActive()
+            ? array_intersect(array_keys($this->getMapping()), $this->getProductShopIds($productId))
+            : [];
+
+        return new Product((int) $productId, false, null, reset($shopIds) ?: null);
     }
 
     /**
@@ -338,6 +491,7 @@ class EmporiqaChannelResolver
         self::$allMapping = null;
         self::$shopNames = null;
         self::$shopContexts = null;
+        self::$shops = [];
     }
 
     private function buildShopContext($shopId, $channelKey, array $globalEnabledLanguages)

@@ -158,15 +158,53 @@ class EmporiqaSyncService
             $this->markBatch($sessionId, $afterId, true, 0);
         }
 
-        $result = $entity === 'products'
-            ? $this->processProductBatch($sessionId, (int) $afterId, $dryRun)
-            : $this->processPageBatch($sessionId, (int) $afterId, $dryRun);
+        self::lockBatch();
+        try {
+            $result = $entity === 'products'
+                ? $this->processProductBatch($sessionId, (int) $afterId, $dryRun)
+                : $this->processPageBatch($sessionId, (int) $afterId, $dryRun);
+        } finally {
+            self::unlockBatch();
+        }
 
         if (!$dryRun && !empty($result['success'])) {
             $this->markBatch($sessionId, $afterId, false, (int) $result['processed']);
         }
 
         return $result;
+    }
+
+    /**
+     * A product or page saved while another request is sending a batch with
+     * its older copy must reach Emporiqa after that batch, not before it.
+     */
+    public static function waitForRunningBatch()
+    {
+        self::lockBatch();
+        self::unlockBatch();
+    }
+
+    /**
+     * Waits a few seconds at most, and a database without named locks does
+     * not wait: a send is never lost to this.
+     */
+    private static function lockBatch()
+    {
+        self::askLock('GET_LOCK(\'%s\', 10)');
+    }
+
+    private static function unlockBatch()
+    {
+        self::askLock('RELEASE_LOCK(\'%s\')');
+    }
+
+    private static function askLock($call)
+    {
+        try {
+            Db::getInstance()->getValue('SELECT ' . sprintf($call, 'emporiqa_' . md5(_DB_NAME_ . _DB_PREFIX_)), false);
+        } catch (Throwable $e) {
+            return;
+        }
     }
 
     /**
@@ -451,7 +489,7 @@ class EmporiqaSyncService
         $lastId = (int) end($productIds)['id_product'];
 
         foreach ($productIds as $row) {
-            $product = new Product((int) $row['id_product']);
+            $product = $this->channelResolver->loadProduct((int) $row['id_product']);
             if (!Validate::isLoadedObject($product)) {
                 continue;
             }

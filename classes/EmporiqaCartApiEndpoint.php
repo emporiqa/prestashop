@@ -52,7 +52,8 @@ class EmporiqaCartApiEndpoint
             $this->respond(['success' => false, 'error' => 'Method not allowed.']);
         }
 
-        if (Configuration::get('PS_CATALOG_MODE')) {
+        // As PrestaShop's own cart: also when this visitor's group sees no prices.
+        if (Configuration::isCatalogMode()) {
             $this->respond(['success' => false, 'error' => 'Cart operations are disabled.']);
         }
 

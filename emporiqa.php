@@ -39,7 +39,7 @@ if (PHP_VERSION_ID >= 80000) {
 class Emporiqa extends Module
 {
     /** Sent as X-Emporiqa-Plugin-Version; keep equal to the $this->version literal (the Addons validator wants a literal there) and config.xml. */
-    public const VERSION = '1.6.0';
+    public const VERSION = '1.6.1';
 
     public const DEFAULT_WEBHOOK_URL = 'https://emporiqa.com/webhooks/sync/';
 
@@ -90,6 +90,8 @@ class Emporiqa extends Module
      *   `product.updated` is never also queued here, and a full sync queued
      *   afterwards drops the stock entry (the full event already carries the
      *   final availability).
+     * - restocked: productId => true. Every product whose quantity changed,
+     *   its full sync queued or not: see packRelatives().
      * - page_syncs: cmsId => event type. CMS pages on PS9 also save across
      *   multiple CQRS commands; we wait for shutdown to read the final state.
      * - page_deletes: cmsId => true. Delete wins on conflict.
@@ -103,7 +105,9 @@ class Emporiqa extends Module
         'orders' => [],
         'product_syncs' => [],
         'product_deletes' => [],
+        'combination_deletes' => [],
         'stock' => [],
+        'restocked' => [],
         'page_syncs' => [],
         'page_deletes' => [],
         'price_window' => [],
@@ -114,6 +118,9 @@ class Emporiqa extends Module
 
     /** @var bool true once we've registered the shutdown callback this request. */
     private $shutdownFlushRegistered = false;
+
+    /** @var array<int, bool> products whose packs queuePackStockOf() has queued */
+    private $packsOfDeleted = [];
 
     /** @var array<int, bool> catalog price rules whose products this request queued */
     private $queuedPriceRules = [];
@@ -129,7 +136,7 @@ class Emporiqa extends Module
         $this->name = 'emporiqa';
         $this->module_key = '19a6bf09ba552447feda82c897be7296';
         $this->tab = 'front_office_features';
-        $this->version = '1.6.0';
+        $this->version = '1.6.1';
         $this->author = 'Emporiqa';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = ['min' => '8.1.0', 'max' => '9.99.99'];
@@ -344,6 +351,7 @@ class Emporiqa extends Module
             && $this->registerHook('displayHeader')
             && $this->registerHook('actionProductSave')
             && $this->registerHook('actionProductDelete')
+            && $this->registerHook('actionObjectProductDeleteAfter')
             && $this->registerHook('actionObjectCombinationAddAfter')
             && $this->registerHook('actionObjectCombinationUpdateAfter')
             && $this->registerHook('actionObjectCombinationDeleteAfter')
@@ -363,6 +371,9 @@ class Emporiqa extends Module
             && $this->registerHook('actionObjectCurrencyUpdateAfter')
             && $this->registerHook('actionObjectTaxUpdateAfter')
             && $this->registerHook('actionObjectTaxRulesGroupUpdateAfter')
+            && $this->registerHook('actionObjectGroupUpdateAfter')
+            && $this->registerHook('actionAdminGroupsControllerChange_show_prices_valBefore')
+            && $this->registerHook('actionProductPreferencesPageGeneralSave')
             && $this->registerHook('actionObjectCartRuleAddAfter')
             && $this->registerHook('actionObjectCartRuleUpdateAfter')
             && $this->registerHook('actionObjectCartRuleDeleteAfter')
@@ -975,6 +986,10 @@ class Emporiqa extends Module
                 'url' => $this->context->link->getModuleLink('emporiqa', 'token'),
             ],
         ]);
+        // PrestaShop refuses this visitor every cart change, so the chat offers none.
+        if (Configuration::isCatalogMode()) {
+            Media::addJsDef(['EmporiqaCartDisabled' => true]);
+        }
         $controller = $this->context->controller;
         if ($controller instanceof FrontController) {
             $controller->registerJavascript(
@@ -1082,7 +1097,22 @@ class Emporiqa extends Module
 
         $productId = isset($params['id_product']) ? (int) $params['id_product'] : 0;
         if ($productId) {
+            $this->queuePackStockOf($productId);
             $this->queueProductDelete($productId);
+        }
+    }
+
+    // A product deleted in some of its shops only fires no actionProductDelete.
+    // After a whole delete that hook's own entry wins.
+    public function hookActionObjectProductDeleteAfter($params)
+    {
+        if (!Configuration::get('EMPORIQA_SYNC_PRODUCTS') || !Shop::isFeatureActive()) {
+            return;
+        }
+
+        if (!empty($params['object']->id)) {
+            $this->queueStockEvent((int) $params['object']->id);
+            $this->queueProductEvent((int) $params['object']->id, 'product.updated');
         }
     }
 
@@ -1134,20 +1164,17 @@ class Emporiqa extends Module
         }
 
         $productId = (int) $object->id_product;
-        $product = new Product($productId);
-        if (Validate::isLoadedObject($product) && $product->active) {
-            if (!isset($this->pending['product_syncs'][$productId])) {
-                $this->queueProductEvent($product, 'product.updated');
-            }
+        if (isset($this->pending['product_syncs'][$productId])) {
+            return;
+        }
+        $product = $this->activeProduct($productId);
+        if ($product) {
+            $this->queueProductEvent($product, 'product.updated');
         }
     }
 
     private function handleCombinationDelete($params)
     {
-        if (!self::isPhpSupported()) {
-            return;
-        }
-
         if (!Configuration::get('EMPORIQA_SYNC_PRODUCTS')) {
             return;
         }
@@ -1157,22 +1184,31 @@ class Emporiqa extends Module
             return;
         }
 
-        // Send delete event for the removed variation
-        if ($this->isWebhookConfigured() && isset($object->id)) {
-            $client = $this->getWebhookClient();
-            $client->dispatchEvent('product.deleted', [
-                'identification_number' => 'variation-' . (int) $object->id,
-            ]);
+        if (!empty($object->id) && $this->isWebhookConfigured()) {
+            $this->pending['combination_deletes'][(int) $object->id] = true;
+            $this->queuePackStockOf((int) $object->id_product);
+            $this->registerShutdownFlush();
         }
 
         // Re-sync the parent product
-        $productId = (int) $object->id_product;
-        $product = new Product($productId);
-        if (Validate::isLoadedObject($product) && $product->active) {
-            if (!isset($this->pending['product_syncs'][$productId])) {
-                $this->queueProductEvent($product, 'product.updated');
-            }
+        $this->handleCombinationChange($params);
+    }
+
+    /**
+     * The product when at least one synced shop shows it, null when none does.
+     *
+     * @param int $productId
+     *
+     * @return Product|null
+     */
+    private function activeProduct($productId)
+    {
+        if (!self::isPhpSupported()) {
+            return null;
         }
+        $product = $this->getChannelResolver()->loadProduct($productId);
+
+        return Validate::isLoadedObject($product) && $product->active ? $product : null;
     }
 
     // -------------------------------------------------------------------------
@@ -1234,8 +1270,8 @@ class Emporiqa extends Module
             return;
         }
 
-        $product = new Product($productId);
-        if (!Validate::isLoadedObject($product) || !$product->active) {
+        $product = $this->activeProduct($productId);
+        if (!$product) {
             return;
         }
 
@@ -1497,7 +1533,7 @@ class Emporiqa extends Module
     }
 
     // -------------------------------------------------------------------------
-    // Catalog-wide Price Refresh Hooks (currency / tax updates)
+    // Catalog-wide Price Refresh Hooks (currency / tax / who sees prices)
     // -------------------------------------------------------------------------
     //
     // Currency exchange-rate refreshes and tax-rate / tax-rules-group edits
@@ -1521,6 +1557,27 @@ class Emporiqa extends Module
     public function hookActionObjectTaxRulesGroupUpdateAfter($params)
     {
         $this->handleFullCatalogResync('tax_group_update');
+    }
+
+    // A customer group's discounts and whether it sees prices. Its category
+    // discounts are deleted and written anew before the group is saved, so what
+    // changed can't be told: every save counts.
+    public function hookActionObjectGroupUpdateAfter($params)
+    {
+        $this->handleFullCatalogResync('customer_group_update');
+    }
+
+    // The "Show prices" button in the list of groups: PrestaShop writes that
+    // to the database directly and redirects, so nothing fires after it.
+    public function hookActionAdminGroupsControllerChange_show_prices_valBefore($params)
+    {
+        $this->handleFullCatalogResync('customer_group_update');
+    }
+
+    // Shop Parameters > Product Settings > Products (general): catalog mode.
+    public function hookActionProductPreferencesPageGeneralSave($params)
+    {
+        $this->handleFullCatalogResync('product_settings_update');
     }
 
     private function handleFullCatalogResync($reason)
@@ -1675,8 +1732,8 @@ class Emporiqa extends Module
             return;
         }
 
-        $product = new Product($productId);
-        if (!Validate::isLoadedObject($product) || !$product->active) {
+        $product = $this->activeProduct($productId);
+        if (!$product) {
             return;
         }
 
@@ -1989,11 +2046,59 @@ class Emporiqa extends Module
             return;
         }
         $productId = (int) $productId;
-        if (!$productId || isset($this->pending['product_syncs'][$productId])) {
+        if (!$productId) {
             return;
         }
-        $this->pending['stock'][$productId] = true;
+        $this->pending['restocked'][$productId] = true;
+        if (!isset($this->pending['product_syncs'][$productId])) {
+            $this->pending['stock'][$productId] = true;
+        }
         $this->registerShutdownFlush();
+    }
+
+    /**
+     * Queue the packs that hold a product while it, or a combination of it,
+     * is being deleted: by the flush PrestaShop has taken it out of them.
+     *
+     * @param int $productId
+     */
+    private function queuePackStockOf($productId)
+    {
+        if (isset($this->packsOfDeleted[$productId]) || !self::isPhpSupported() || !$this->isWebhookConfigured()) {
+            return;
+        }
+        $this->packsOfDeleted[$productId] = true;
+        foreach ($this->packRelatives([$productId]) as $id) {
+            $this->queueStockEvent($id);
+        }
+    }
+
+    /**
+     * The shown products whose stock may have changed with that of the given
+     * ones and for which PrestaShop fires no hook: the packs that hold them,
+     * and, when one of them is a pack, the products in it and the other packs
+     * that hold those.
+     *
+     * @param int[] $productIds
+     *
+     * @return int[]
+     */
+    private function packRelatives(array $productIds)
+    {
+        if (!$productIds || !Pack::isFeatureActive()) {
+            return [];
+        }
+        $ids = implode(',', array_map('intval', $productIds));
+        $pack = '`' . _DB_PREFIX_ . 'pack`';
+        $shown = 'SELECT ps.`id_product` FROM `' . _DB_PREFIX_ . 'product_shop` ps INNER JOIN ' . $pack . ' p ON ps.`id_product` = p.';
+        $visible = ' WHERE ' . EmporiqaChannelResolver::visibleProductCondition('ps');
+        $rows = Db::getInstance()->executeS(
+            $shown . '`id_product_pack`' . $visible . ' AND (p.`id_product_item` IN (' . $ids . ')'
+            . ' OR p.`id_product_item` IN (SELECT `id_product_item` FROM ' . $pack . ' WHERE `id_product_pack` IN (' . $ids . ')))'
+            . ' UNION ' . $shown . '`id_product_item`' . $visible . ' AND p.`id_product_pack` IN (' . $ids . ')'
+        );
+
+        return array_map('intval', array_column($rows ?: [], 'id_product'));
     }
 
     private function queueProductDelete($productId)
@@ -2057,6 +2162,11 @@ class Emporiqa extends Module
         foreach ($pending['orders'] as $orderId => $sessionId) {
             $this->dispatchOrderCompleted((int) $orderId, (string) $sessionId);
         }
+        $pending['orders'] = [];
+        if ($pending === self::NOTHING_PENDING) {
+            return;
+        }
+        EmporiqaSyncService::waitForRunningBatch();
 
         $productGroups = [];
         foreach ($productSyncs as $productId => $eventType) {
@@ -2073,11 +2183,24 @@ class Emporiqa extends Module
 
         // Stock-only events last. Skip any product that also got a full
         // sync or a delete this request (mutual exclusivity / delete wins).
-        foreach (array_keys($pending['stock']) as $productId) {
+        $stock = $pending['stock'] + array_flip($this->packRelatives(array_keys($pending['restocked'])));
+        foreach (array_keys($stock) as $productId) {
             if (isset($productSyncs[$productId]) || isset($productDeletes[$productId])) {
                 continue;
             }
             $productGroups[] = $this->productStockEvents((int) $productId);
+        }
+
+        // A combination deleted in one shop only is still among its product's
+        // events when another shop sells it.
+        $sent = array_flip(array_column(array_column(array_merge([], ...$productGroups), 'data'), 'identification_number'));
+        foreach (array_keys($pending['combination_deletes']) as $combinationId) {
+            if (!isset($sent['variation-' . $combinationId])) {
+                $productGroups[] = [[
+                    'type' => 'product.deleted',
+                    'data' => ['identification_number' => 'variation-' . $combinationId],
+                ]];
+            }
         }
         $this->savePriceWindow($pending['price_window'], $this->dispatchProductGroups($productGroups));
 
@@ -2088,7 +2211,12 @@ class Emporiqa extends Module
             $this->dispatchPageSync((int) $cmsId, (string) $eventType);
         }
         foreach (array_keys($pageDeletes) as $cmsId) {
-            $this->dispatchPageDelete((int) $cmsId);
+            // Deleted in one shop only, the page stays in the others.
+            if (Shop::isFeatureActive() && $this->getChannelResolver()->getPageChannels((int) $cmsId)) {
+                $this->dispatchPageSync((int) $cmsId, 'page.updated');
+            } else {
+                $this->dispatchPageDelete((int) $cmsId);
+            }
         }
     }
 
@@ -2141,7 +2269,7 @@ class Emporiqa extends Module
         try {
             // Fresh DB load -- the hook params' Product object may carry
             // a pre-commit snapshot from PS9's multi-step CQRS save.
-            $product = new Product($productId);
+            $product = $this->getChannelResolver()->loadProduct($productId);
             if (!Validate::isLoadedObject($product)) {
                 return [];
             }
@@ -2178,6 +2306,15 @@ class Emporiqa extends Module
             $events = [];
             foreach ($formatted as $item) {
                 $events[] = ['type' => $eventType, 'data' => $item];
+            }
+            // A combination sold only in shops that no longer show the product.
+            if (Shop::isFeatureActive()) {
+                $sent = array_column($formatted, 'identification_number');
+                foreach ($this->productDeleteEvents($productId) as $event) {
+                    if (!in_array($event['data']['identification_number'], $sent, true)) {
+                        $events[] = $event;
+                    }
+                }
             }
 
             return $events;
@@ -2230,7 +2367,7 @@ class Emporiqa extends Module
     private function productStockEvents($productId)
     {
         try {
-            $product = new Product($productId);
+            $product = $this->getChannelResolver()->loadProduct($productId);
             if (!Validate::isLoadedObject($product)) {
                 return [];
             }
@@ -2329,7 +2466,10 @@ class Emporiqa extends Module
             }
 
             $formatted = $this->getPageFormatter()->format($cms);
+            // Shown in no synced shop: what a full sync would reconcile away.
             if (empty($formatted)) {
+                $this->dispatchPageDelete($cmsId);
+
                 return;
             }
             Hook::exec('actionEmporiqaFormatPage', [
@@ -2465,7 +2605,7 @@ class Emporiqa extends Module
                 return null;
             }
 
-            $product = new Product((int) $row['id_product']);
+            $product = $this->getChannelResolver()->loadProduct((int) $row['id_product']);
             if (!Validate::isLoadedObject($product)) {
                 return null;
             }

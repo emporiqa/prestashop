@@ -84,6 +84,11 @@ class Configuration
     {
         return $key === 'PS_LANG_DEFAULT' ? 1 : 0;
     }
+
+    public static function showPrices()
+    {
+        return true;
+    }
 }
 
 class SpecificPrice
@@ -140,7 +145,7 @@ class Db
     public function executeS($sql)
     {
         // product_attribute_shop: combination 7 is sold in shop 1
-        return [['id_product_attribute' => 7, 'id_shop' => 1]];
+        return [['id_product_attribute' => 7, 'id_shop' => 1, 'minimal_quantity' => 2]];
     }
 }
 
@@ -157,6 +162,14 @@ class ImageType
     public static function getFormattedName($type)
     {
         return $type . '_default';
+    }
+}
+
+class Pack
+{
+    public static function isPack($id)
+    {
+        return false;
     }
 }
 
@@ -189,6 +202,7 @@ class Product
     public static $summary = '';
     public $link_rewrite = [1 => 'emporiqa-test-tee'];
     public $minimal_quantity = 1;
+    public $show_price = '1';
     public $id_manufacturer = 3;
     public $available_for_order = true;
     public $condition = 'new';
@@ -236,6 +250,16 @@ class Product
 
 class EmporiqaChannelResolver
 {
+    public function eachShop(array $contexts)
+    {
+        return $contexts;
+    }
+
+    public function inAllShops(callable $read)
+    {
+        return $read();
+    }
+
     public function getShopContexts()
     {
         return ['shop-1' => [

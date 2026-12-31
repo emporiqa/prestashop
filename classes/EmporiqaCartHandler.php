@@ -82,7 +82,7 @@ class EmporiqaCartHandler
             return $this->errorResponse('This product needs your text or file. Please add it to the cart on its product page.');
         }
 
-        if (!$this->inStock($product, $variationId, $quantity)) {
+        if (!$this->inStock($productId, $variationId, $quantity)) {
             return $this->errorResponse('Not enough stock.');
         }
 
@@ -150,9 +150,20 @@ class EmporiqaCartHandler
             return $this->errorResponse(self::SEVERAL_LINES);
         }
 
-        $diff = $quantity - reset($lines);
+        $line = reset($lines);
+        $diff = $quantity - (int) $line['cart_quantity'];
         if ($diff === 0) {
             return $this->successResponse();
+        }
+        // PrestaShop checks the minimum only when the product is added, and
+        // then refuses the whole cart at checkout.
+        if ($quantity < (int) $line['minimal_quantity']) {
+            return $this->errorResponse('Minimum quantity not reached.');
+        }
+
+        // Left alone, PrestaShop's cart allows more packs than the shop has.
+        if ($diff > 0 && !$this->inStock($productId, $variationId, $diff)) {
+            return $this->errorResponse('Not enough stock.');
         }
 
         $operator = $diff > 0 ? 'up' : 'down';
@@ -286,7 +297,7 @@ class EmporiqaCartHandler
             $items[] = [
                 'product_id' => 'product-' . $productId,
                 'variation_id' => $paId ? 'variation-' . $paId : null,
-                'name' => ($product['name'] ?? '') . (!empty($product['attributes_small']) ? ' - ' . $product['attributes_small'] : ''),
+                'name' => ($product['name'] ?? '') . ((string) ($product['attributes_small'] ?? '') !== '' ? ' - ' . $product['attributes_small'] : ''),
                 'quantity' => (int) $product['cart_quantity'],
                 'unit_price' => (float) ($product[$withTax ? 'price_wt' : 'price'] ?? 0),
                 'image_url' => $imageUrl,
@@ -341,14 +352,14 @@ class EmporiqaCartHandler
      * The cart's lines of one product or combination. The chat names only the
      * product, so with more than one line it cannot say which it means.
      *
-     * @return array<int, int> id_customization (0 for a plain line) => quantity
+     * @return array<int, array> id_customization (0 for a plain line) => Cart::getProducts() row
      */
     private function cartLines($productId, $variationId)
     {
         $lines = [];
         foreach ($this->context->cart->getProducts() as $line) {
             if ((int) $line['id_product'] === $productId && (int) $line['id_product_attribute'] === $variationId) {
-                $lines += [(int) $line['id_customization'] => (int) $line['cart_quantity']];
+                $lines += [(int) $line['id_customization'] => $line];
             }
         }
 
@@ -360,18 +371,18 @@ class EmporiqaCartHandler
      * decides: always when the product may be ordered out of stock, otherwise
      * only while the stock covers what the cart already holds plus $quantity.
      */
-    private function inStock(Product $product, $variationId, $quantity)
+    private function inStock($productId, $variationId, $quantity)
     {
-        if (Product::isAvailableWhenOutOfStock(StockAvailable::outOfStock((int) $product->id))) {
+        if (Product::isAvailableWhenOutOfStock(StockAvailable::outOfStock($productId))) {
             return true;
         }
-        $inCart = $this->context->cart->getProductQuantity((int) $product->id, $variationId);
+        $inCart = $this->context->cart->getProductQuantity($productId, $variationId);
         $wanted = (int) ($inCart['quantity'] ?? 0) + $quantity;
         if ($variationId) {
             return (bool) ProductAttribute::checkAttributeQty($variationId, $wanted);
         }
 
-        return Product::getQuantity((int) $product->id) >= $wanted;
+        return Product::getQuantity($productId) >= $wanted;
     }
 
     /**

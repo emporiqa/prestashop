@@ -11,6 +11,10 @@
  * page renders no token at all, so a visitor's first cart call takes this
  * path and gets its own token.
  *
+ * A visitor PrestaShop itself refuses every cart change (catalog mode, or a
+ * customer group without "Show prices") gets one clear refusal, whatever the
+ * action; a customer whose group shows prices is not refused.
+ *
  * Self-contained (no PHPUnit, no PrestaShop). EmporiqaJsonResponse is a stub
  * that records the answer and throws instead of exiting.
  *
@@ -40,9 +44,21 @@ class EmporiqaJsonResponse
 
 class Configuration
 {
+    /** @var array<string, string> */
+    public static $values = [];
+
+    /** @var bool the visitor's customer group shows prices */
+    public static $showPrices = true;
+
     public static function get($key)
     {
-        return false;
+        return self::$values[$key] ?? false;
+    }
+
+    /** As PrestaShop 8.1 to 9.2, without the blocked countries. */
+    public static function isCatalogMode()
+    {
+        return self::get('PS_CATALOG_MODE') || !self::$showPrices;
     }
 }
 
@@ -216,6 +232,23 @@ try {
 } catch (Sent $e) {
 }
 check('is 405 and hands out no token', EmporiqaJsonResponse::$sent[0] === 405 && !isset(EmporiqaJsonResponse::$sent[1]['token']));
+
+echo "Who PrestaShop refuses a cart\n";
+foreach ([
+    'a group without "Show prices"' => [[], false],
+    'catalog mode' => [['PS_CATALOG_MODE' => '1'], true],
+    'catalog mode with prices' => [['PS_CATALOG_MODE' => '1', 'PS_CATALOG_MODE_WITH_PRICES' => '1'], true],
+] as $who => [Configuration::$values, Configuration::$showPrices]) {
+    foreach (['add', 'get'] as $action) {
+        [$status, $body] = call(['action' => $action, 'token' => 'visitor-own-token', 'product_id' => '7'], new Emporiqa());
+        check($who . ': ' . $action . ' gets the clear refusal', $status === 200 && $body['success'] === false
+            && $body['error'] === 'Cart operations are disabled.' && EmporiqaCartHandler::$called === []);
+    }
+}
+Configuration::$values = [];
+Configuration::$showPrices = true;
+[$status, $body] = call(['action' => 'add', 'token' => 'visitor-own-token', 'product_id' => '7'], new Emporiqa());
+check('a trade customer whose group shows prices adds to the cart', $body['success'] === true && EmporiqaCartHandler::$called === ['add']);
 
 echo "The storefront page\n";
 $source = (string) file_get_contents(__DIR__ . '/../emporiqa.php');

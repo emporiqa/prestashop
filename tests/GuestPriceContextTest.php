@@ -115,6 +115,11 @@ class Configuration
 
         return $key === 'PS_COUNTRY_DEFAULT' ? 21 : 0;
     }
+
+    public static function showPrices()
+    {
+        return true;
+    }
 }
 
 class Order
@@ -157,6 +162,8 @@ class Group
 
 class Product
 {
+    public $id;
+    public $show_price = '1';
     /** @var array<int, array{customer: mixed, cart: mixed, country: mixed, paId: mixed}> */
     public static $calls = [];
     /** @var callable */
@@ -198,7 +205,10 @@ function prices($productId, $paId, $isParent)
     $method = new ReflectionMethod($formatter, 'buildPriceEntries');
     $method->setAccessible(true);
 
-    return $method->invoke($formatter, $productId, $paId, [['id_currency' => 1, 'iso_code' => 'EUR']], 1, $isParent);
+    $product = new Product();
+    $product->id = $productId;
+
+    return $method->invoke($formatter, $product, $paId, [['id_currency' => 1, 'iso_code' => 'EUR']], 1, $isParent);
 }
 
 function storefrontRequest()

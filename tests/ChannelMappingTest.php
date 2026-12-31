@@ -28,6 +28,24 @@ define('_PS_VERSION_', '8.1.0');
 class Context
 {
     public $shop;
+    public $employee;
+
+    public static function getContext()
+    {
+        static $context;
+
+        return $context = $context ?? new self();
+    }
+}
+
+class Employee
+{
+    public $shops = [1];
+
+    public function isSuperAdmin()
+    {
+        return false;
+    }
 }
 
 class Shop
@@ -48,9 +66,44 @@ class Shop
         return true;
     }
 
+    public const CONTEXT_SHOP = 1;
+    public const CONTEXT_ALL = 4;
+
+    /** @var array{0: int, 1: int|null} the shop chosen in the back office */
+    public static $context = [self::CONTEXT_ALL, null];
+
+    /** @var int[]|null the only shops the signed-in employee may manage */
+    private static $listed;
+
+    public static function getContext()
+    {
+        return self::$context[0];
+    }
+
+    public static function setContext($type, $id = null)
+    {
+        self::$context = [$type, $id];
+    }
+
+    public static function getContextShopID()
+    {
+        return self::$context[1];
+    }
+
+    public static function getContextShopGroupID()
+    {
+        return null;
+    }
+
+    public static function cacheShops($refresh = false)
+    {
+        $employee = Context::getContext()->employee;
+        self::$listed = $employee ? $employee->shops : null;
+    }
+
     public static function getShops($active = true)
     {
-        return self::$rows;
+        return self::$listed === null ? self::$rows : array_intersect_key(self::$rows, array_flip(self::$listed));
     }
 
     public function getBaseURL($ssl)
@@ -70,6 +123,10 @@ class Language
 class Currency
 {
     public static $rows = [];
+
+    public static function resetStaticCache()
+    {
+    }
 
     public static function getCurrenciesByIdShop($shopId)
     {
@@ -210,6 +267,16 @@ resolver()->getProductShopIds(5);
 check('active and not visibility Nowhere', in_array("ps.active = 1 AND ps.visibility != 'none'", DbQuery::$wheres, true));
 resolver()->getPageShopIds(5);
 check('pages have no visibility', DbQuery::$wheres === ['cs.id_cms = 5']);
+
+echo "Scenario 6: an employee who may manage one shop sends every shop's data\n";
+Shop::$context = [Shop::CONTEXT_SHOP, 1];
+Context::getContext()->employee = new Employee();
+Shop::cacheShops(true);
+EmporiqaChannelResolver::reset();
+$r = new EmporiqaChannelResolver(Context::getContext());
+check('both shops are channels', $r->getMapping() === [1 => 'prestashop', 2 => 'french-shop']);
+check('and the employee, their shops and their choice are put back', Context::getContext()->employee instanceof Employee
+    && array_keys(Shop::getShops()) === [1] && Shop::$context === [Shop::CONTEXT_SHOP, 1]);
 
 if ($failures > 0) {
     echo "\n{$failures} assertion(s) FAILED\n";

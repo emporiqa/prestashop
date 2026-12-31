@@ -8,7 +8,19 @@ Entries were reconstructed on 2026-09-02 from the module's own release commits.
 Until then this module was the only Emporiqa integration shipping without a
 changelog, which left 1.2.5 through 1.2.8 with no recorded rationale even though
 the work was real. Upgrade scripts exist for 1.2.0, 1.2.3, 1.2.4, 1.3.0,
-1.3.1, 1.3.3 and 1.6.0 only; the other releases need no data migration.
+1.3.1, 1.3.3, 1.6.0 and 1.6.1 only; the other releases need no data migration.
+
+## [1.6.1] - 2026-12-31
+
+For PrestaShop 8.1 to 9.2. Needs PHP 8.0 or newer.
+
+Every shop of a multistore install now has its own prices, exchange rates and
+minimum quantities (combinations too) in its chat, and what you remove from
+one shop stays in the chat of the others. Prices your shop hides from visitors
+stay out of the chat, a pack shows the same stock as its product page, a shop
+with stock management off sells everything in the chat too, and the chat keeps
+to a product's minimum quantity (with several shops, hidden prices, packs or
+stock management off, run **Sync All** once after the update).
 
 ## [1.6.0] - 2026-12-31
 

@@ -143,9 +143,12 @@ class Configuration
         return self::$values[$key] ?? ['PS_COUNTRY_DEFAULT' => 21, 'PS_CURRENCY_DEFAULT' => 1][$key] ?? false;
     }
 
+    /** @var int[] the groups without "Show prices" */
+    public static $noPrices = [];
+
     public static function showPrices()
     {
-        return true;
+        return !in_array(Group::getCurrent()->id, self::$noPrices, true);
     }
 }
 
@@ -254,6 +257,7 @@ class Product
             'country' => $global->country ? $global->country->id : null,
             'currency' => $context ? $context->currency->id : null,
             'address' => $idAddress,
+            'shop' => EmporiqaChannelResolver::$inShop,
         ];
         $base = ($global->customer && $global->customer->id === 77 && $useReduc) ? 80.0 : 100.0;
         if ($paId === 21) {
@@ -324,6 +328,18 @@ class Tools
 
 class EmporiqaChannelResolver
 {
+    /** @var int|null the shop eachShop() is in */
+    public static $inShop;
+
+    public function eachShop(array $contexts)
+    {
+        foreach ($contexts as $key => $shop) {
+            self::$inShop = $shop['shop_id'];
+            yield $key => $shop;
+        }
+        self::$inShop = null;
+    }
+
     public function getShopContexts()
     {
         return ['shop-a' => ['shop_id' => 1, 'currencies' => [
@@ -390,6 +406,7 @@ Product::$rows = [
     12 => ['visibility' => 'none'],
     13 => [],
     14 => ['show_price' => 0, 'available_for_order' => 0],
+    15 => ['show_price' => 0],
     20 => ['cache_default_attribute' => 22],
 ];
 
@@ -409,6 +426,7 @@ foreach (Product::$calls as $call) {
         && $call['country'] === 1 && $call['address'] === 9;
 }
 check('every call ran as customer 77, an empty cart, the requested country and their address there', $asCustomer);
+check('and in the asked shop, whose exchange rate counts', array_unique(array_column(Product::$calls, 'shop')) === [1]);
 check('the request keeps its customer, cart and country',
     $ctx->customer === $customer && $ctx->cart === $cart && $ctx->country === $country);
 check('no name, email or group in the answer', strpos(json_encode($answer), 'Secret') === false
@@ -441,10 +459,21 @@ check('nothing was priced', Product::$calls === []);
 
 echo "Scenario 4: what the customer cannot see or buy is left out\n";
 request();
-$answer = ask(['products' => ['product-11', 'product-12', 'product-13', 'product-14', 'product-999', 'nonsense', 'product-10']]);
+$answer = ask(['products' => ['product-11', 'product-12', 'product-13', 'product-14', 'product-15', 'product-999', 'nonsense', 'product-10']]);
 check('only the visible product answers', array_keys((array) $answer['data']['products']) === ['product-10']);
 $answer = ask(['products' => ['product-11']]);
 check('none visible is an empty object, not an error', $answer['status'] === 'found' && $answer['data']['products'] == new stdClass());
+Configuration::$noPrices = [1, 4];
+$answer = ask(['products' => ['product-10', 'product-20']]);
+check('visitors see no prices, this customer\'s group does', array_keys((array) $answer['data']['products']) === ['product-10', 'product-20']);
+$answer = ask(['customer' => ['id' => '82'], 'products' => ['product-10', 'product-20', 'variation-21']]);
+check('a group without "Show prices" gets none', $answer['status'] === 'found' && $answer['data']['products'] == new stdClass());
+Configuration::$noPrices = [];
+Configuration::$values = ['PS_CATALOG_MODE' => '1'];
+check('nor does anyone in catalog mode', ask(['products' => ['product-10']])['data']['products'] == new stdClass());
+Configuration::$values['PS_CATALOG_MODE_WITH_PRICES'] = '1';
+check('unless it shows prices', array_keys((array) ask(['products' => ['product-10']])['data']['products']) === ['product-10']);
+Configuration::$values = [];
 
 echo "Scenario 5: combinations\n";
 request();

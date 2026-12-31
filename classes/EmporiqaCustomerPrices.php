@@ -100,17 +100,21 @@ class EmporiqaCustomerPrices
         );
 
         $formatter = new EmporiqaProductFormatter($resolver, $this->context);
-        $data = $formatter->withPriceContext($customer, $country, $idAddress, function () use ($formatter, $ids, $currency, $shopId) {
-            // PrestaShop shows a customer every price in their group's mode.
-            $includeTax = !Tax::excludeTaxeOption()
-                && Group::getPriceDisplayMethod((int) Group::getCurrent()->id) != PS_TAX_EXC;
+        $data = [];
+        // The asked shop, whichever shop's address the request came in on.
+        foreach ($resolver->eachShop([$shop]) as $shop) {
+            $data = $formatter->withPriceContext($customer, $country, $idAddress, function () use ($formatter, $ids, $currency, $shopId) {
+                // PrestaShop shows a customer every price in their group's mode.
+                $includeTax = !Tax::excludeTaxeOption()
+                    && Group::getPriceDisplayMethod((int) Group::getCurrent()->id) != PS_TAX_EXC;
 
-            return [
-                'currency' => (string) $currency['iso_code'],
-                'prices_include_tax' => $includeTax,
-                'products' => $this->prices($formatter, $ids, $currency, $shopId, $includeTax),
-            ];
-        });
+                return [
+                    'currency' => (string) $currency['iso_code'],
+                    'prices_include_tax' => $includeTax,
+                    'products' => $this->prices($formatter, $ids, $currency, $shopId, $includeTax),
+                ];
+            });
+        }
         // True only when every entry includes tax.
         foreach ($data['products'] as $entry) {
             $data['prices_include_tax'] = $data['prices_include_tax'] && $entry['prices_include_tax'];
@@ -129,12 +133,6 @@ class EmporiqaCustomerPrices
      */
     private function prices(EmporiqaProductFormatter $formatter, array $ids, array $currency, $shopId, $includeTax)
     {
-        if (!Configuration::showPrices()
-            || (Configuration::get('PS_CATALOG_MODE') && !Configuration::get('PS_CATALOG_MODE_WITH_PRICES'))
-        ) {
-            return [];
-        }
-
         $variationBudget = self::MAX_VARIATIONS;
         $result = [];
         foreach ($ids as $id) {
@@ -144,7 +142,7 @@ class EmporiqaCustomerPrices
             $id = (string) $id;
             [$productId, $paId] = $this->parseId($id);
             $product = $productId > 0 ? $this->visibleProduct($productId, $shopId) : null;
-            if ($product === null) {
+            if ($product === null || !$formatter->showsPrice($product)) {
                 continue;
             }
 
@@ -202,9 +200,9 @@ class EmporiqaCustomerPrices
     }
 
     /**
-     * The product, loaded for this shop, when this customer can see and buy
-     * it there: active in the shop, not hidden from the catalog and search,
-     * in a category their groups may see, with its price shown.
+     * The product, loaded for this shop, when this customer can see it there:
+     * active in the shop, not hidden from the catalog and search, in a
+     * category their groups may see.
      *
      * @return Product|null
      */
@@ -213,7 +211,6 @@ class EmporiqaCustomerPrices
         $product = new Product((int) $productId, false, null, (int) $shopId);
         if (!Validate::isLoadedObject($product) || !$product->isAssociatedToShop((int) $shopId)
             || !$product->active || $product->visibility === 'none'
-            || (!$product->show_price && !$product->available_for_order)
             || !Product::checkAccessStatic((int) $productId, (int) $this->context->customer->id)
         ) {
             return null;

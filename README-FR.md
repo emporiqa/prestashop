@@ -47,7 +47,7 @@ La boîte mail et les applications de messagerie se connectent dans Emporiqa, pa
 
 ## Configuration
 
-Tous les paramètres sont gérés depuis la page de configuration du module (**Modules > Emporiqa > Configurer**) :
+Tous les paramètres sont gérés depuis la page de configuration du module (**Modules > Emporiqa > Configurer**). En multiboutique, toutes les boutiques partagent ces réglages et la connexion : n’autorisez donc à configurer ce module que les employés qui peuvent gérer toutes les boutiques.
 
 **Connexion**
 
@@ -101,6 +101,9 @@ Relancez une synchronisation complète (**Tout synchroniser**) depuis l’onglet
 
 - Vous voyez l’un des avertissements de « changement à l’échelle du catalogue » dans le journal PrestaShop
 - Vous ajoutez une nouvelle boutique en mode multi-boutique (les produits existants ne porteront pas les données de cette boutique tant qu’une autre opération ne les aura pas modifiés)
+- Vous modifiez un réglage de stock de toute la boutique : la gestion des stocks, les commandes de produits en rupture de stock ou la gestion des stocks de packs par défaut
+- Vous modifiez un réglage d’affichage des prix : le mode catalogue ou l’option **Afficher les prix** du groupe de clients Visiteur. Un prix masqué aux visiteurs sur votre fiche produit n’est pas envoyé à Emporiqa
+- Vous activez ou désactivez la TVA pour toute la boutique
 - Vous importez des produits en masse depuis un fichier CSV (PrestaShop contourne parfois les hooks d’enregistrement standards lors des imports en masse)
 - Un script personnalisé, une migration ou un autre module écrit des données catalogue directement en base
 - Emporiqa a été injoignable pendant une période prolongée (panne réseau, maintenance planifiée, identifiants expirés)
@@ -121,7 +124,7 @@ Ces champs font partie du payload complet produit et déclinaison, pas de l’é
 
 Une déclinaison ne porte pas `descriptions`, `categories`, `brands`, `variation_attributes` ni `is_parent` : Emporiqa reprend les trois premiers de son produit et les ignore sur une déclinaison.
 
-Un produit est envoyé pour les boutiques où il est actif et n’est pas masqué avec **Visibilité : Nulle part** ; passer un produit à Nulle part le retire d’Emporiqa. En multiboutique, une déclinaison n’est envoyée que pour les boutiques qui la vendent, et le stock du produit dans une boutique ne compte que ces déclinaisons. Les `links` sont l’URL du produit dans chaque boutique et chaque langue, construite comme votre boutique la construit (avec la catégorie, quand votre format d’URL produit en a une).
+Un produit est envoyé pour les boutiques où il est actif et n’est pas masqué avec **Visibilité : Nulle part** ; passer un produit à Nulle part le retire d’Emporiqa. Un produit rendu inaccessible aux visiteurs par les droits des groupes de clients est quand même envoyé, et le chat le décrit à tout le monde. En multiboutique, chaque boutique garde ses propres prix, devises, taux de change et quantités minimales, quelle que soit la boutique sélectionnée dans le back-office ; un produit supprimé ou désactivé dans une boutique, ou une page qui y est supprimée, reste dans le chat des autres. Une déclinaison n’est envoyée que pour les boutiques qui la vendent, et le stock du produit dans une boutique ne compte que ces déclinaisons. Le stock d’un pack est compté comme PrestaShop le compte, selon la gestion des stocks de packs choisie pour le pack ou la boutique. Les `links` sont l’URL du produit dans chaque boutique et chaque langue, construite comme votre boutique la construit (avec la catégorie, quand votre format d’URL produit en a une).
 
 ## Structure du module
 
@@ -142,6 +145,7 @@ emporiqa/
 │   ├── EmporiqaCustomerInfo.php      # Qui est un client connecté et ses dernières commandes (customer_info)
 │   ├── EmporiqaOrdersByEmail.php     # Les dernières commandes passées avec une adresse e-mail, pour votre équipe (orders_by_email)
 │   ├── EmporiqaLanguageHelper.php    # Utilitaires de mappage des langues
+│   ├── EmporiqaModuleShops.php       # Garde le module activé dans chaque boutique quand une mise à jour enregistre des hooks
 │   ├── EmporiqaOrderFormatter.php    # Formatage du payload commande
 │   ├── EmporiqaOrderStatus.php       # Recherche du statut de commande, dédoublonnage et limite de débit
 │   ├── EmporiqaOrderTrackingEndpoint.php # Corps du suivi de commande (même limite de débit qu'order_status)
@@ -185,11 +189,12 @@ emporiqa/
 | `displayHeader` | Intègre le widget de chat sur la boutique ; au plus toutes les 15 minutes, renvoie les produits dont une promotion datée a commencé ou s’est terminée |
 | `actionProductSave` | Synchronise le produit à la création/modification |
 | `actionProductDelete` | Envoie l’événement de suppression pour le produit et ses variations |
+| `actionObjectProductDeleteAfter` | Multiboutique : re-synchronise un produit supprimé dans une partie seulement de ses boutiques, pour celles qui le gardent |
 | `actionObjectCombination{Add,Update,Delete}After` | Synchronise le produit parent quand les déclinaisons changent |
-| `actionObjectCms{Add,Update,Delete}After` | Synchronise les pages CMS à la création/modification/suppression |
+| `actionObjectCms{Add,Update,Delete}After` | Synchronise les pages CMS à la création/modification/suppression ; une page supprimée dans une seule boutique reste dans les autres |
 | `actionValidateOrder` | Capture l’ID de session chat et envoie l’événement order.completed |
 | `actionOrderStatusPostUpdate` | Envoie order.completed pour les captures de paiement tardives |
-| `actionUpdateQuantity` | Émet un événement léger `product.availability` quand le stock change (sans reconstruction complète du produit) |
+| `actionUpdateQuantity` | Émet un événement léger `product.availability` pour le produit et chacune de ses déclinaisons quand le stock change (sans reconstruction complète du produit), ainsi que pour les packs qui le contiennent ; la vente d’un pack fait de même pour les produits du pack |
 | `actionProductOutOfStock` | Émet un événement `product.availability` lors des transitions de seuil de stock |
 | `actionObjectSpecificPrice{Add,Update,Delete}After` | Re-synchronise le produit concerné quand un prix spécifique (promo, réduction par groupe, remise sur quantité) est créé, modifié ou supprimé |
 | `actionObjectSpecificPriceRule{Update,Delete}Before` | Re-synchronise les produits couverts par une règle de prix catalogue, pour qu’une règle supprimée ou restreinte n’affiche plus sa remise |
@@ -200,6 +205,7 @@ emporiqa/
 | `actionObjectCartRule{Add,Update,Delete}After` | Enregistre un avertissement pour que le marchand lance une synchronisation complète (impact à l’échelle du catalogue) |
 | `actionObjectCurrencyUpdateAfter` | Enregistre un avertissement pour que le marchand lance une synchronisation complète (impact prix à l’échelle du catalogue) |
 | `actionObjectTaxUpdateAfter` / `actionObjectTaxRulesGroupUpdateAfter` | Enregistre un avertissement pour que le marchand lance une synchronisation complète (impact prix à l’échelle du catalogue) |
+| `actionObjectGroupUpdateAfter` / `actionAdminGroupsControllerChange_show_prices_valBefore` / `actionProductPreferencesPageGeneralSave` | Enregistre un avertissement pour que le marchand lance une synchronisation complète (impact prix à l’échelle du catalogue) |
 | `actionObjectLanguageAddAfter` | Enregistre un avertissement pour que le marchand lance une synchronisation complète (nouvelle locale à compléter) |
 
 ## Hooks d’extensibilité

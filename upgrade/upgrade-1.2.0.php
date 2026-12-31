@@ -30,6 +30,8 @@ if (!defined('_PS_VERSION_')) {
 @ini_set('display_errors', '0');
 @ini_set('display_startup_errors', '0');
 
+require_once dirname(__FILE__) . '/../classes/EmporiqaModuleShops.php';
+
 /**
  * @param Emporiqa $module
  *
@@ -39,26 +41,28 @@ function upgrade_module_1_2_0($module)
 {
     return $module->installTabs()
         && upgrade_module_1_2_0_install_nonce_table()
-        && $module->registerHook([
-            'actionObjectSpecificPriceAddAfter',
-            'actionObjectSpecificPriceUpdateAfter',
-            'actionObjectSpecificPriceDeleteAfter',
-            'actionObjectCurrencyUpdateAfter',
-            'actionObjectTaxUpdateAfter',
-            'actionObjectTaxRulesGroupUpdateAfter',
-            'actionObjectCartRuleAddAfter',
-            'actionObjectCartRuleUpdateAfter',
-            'actionObjectCartRuleDeleteAfter',
-            'actionProductOutOfStock',
-            'actionObjectCategoryUpdateAfter',
-            'actionObjectCategoryDeleteAfter',
-            'actionObjectManufacturerUpdateAfter',
-            'actionObjectManufacturerDeleteAfter',
-            'actionObjectImageAddAfter',
-            'actionObjectImageUpdateAfter',
-            'actionObjectImageDeleteAfter',
-            'actionObjectLanguageAddAfter',
-        ]);
+        && EmporiqaModuleShops::keep(function () use ($module) {
+            return $module->registerHook([
+                'actionObjectSpecificPriceAddAfter',
+                'actionObjectSpecificPriceUpdateAfter',
+                'actionObjectSpecificPriceDeleteAfter',
+                'actionObjectCurrencyUpdateAfter',
+                'actionObjectTaxUpdateAfter',
+                'actionObjectTaxRulesGroupUpdateAfter',
+                'actionObjectCartRuleAddAfter',
+                'actionObjectCartRuleUpdateAfter',
+                'actionObjectCartRuleDeleteAfter',
+                'actionProductOutOfStock',
+                'actionObjectCategoryUpdateAfter',
+                'actionObjectCategoryDeleteAfter',
+                'actionObjectManufacturerUpdateAfter',
+                'actionObjectManufacturerDeleteAfter',
+                'actionObjectImageAddAfter',
+                'actionObjectImageUpdateAfter',
+                'actionObjectImageDeleteAfter',
+                'actionObjectLanguageAddAfter',
+            ]);
+        });
 }
 
 function upgrade_module_1_2_0_install_nonce_table()

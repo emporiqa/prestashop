@@ -24,6 +24,8 @@ if (!defined('_PS_VERSION_')) {
 @ini_set('display_errors', '0');
 @ini_set('display_startup_errors', '0');
 
+require_once dirname(__FILE__) . '/../classes/EmporiqaModuleShops.php';
+
 /**
  * @param Emporiqa $module
  *
@@ -31,10 +33,12 @@ if (!defined('_PS_VERSION_')) {
  */
 function upgrade_module_1_3_1($module)
 {
-    $hooks = $module->registerHook('actionObjectSpecificPriceRuleUpdateBefore')
-        && $module->registerHook('actionObjectSpecificPriceRuleDeleteBefore')
-        && $module->registerHook('actionAdminSpecificPriceRuleControllerDeleteBefore')
-        && $module->registerHook('actionAdminSpecificPriceRuleControllerBulkdeleteBefore');
+    $hooks = EmporiqaModuleShops::keep(function () use ($module) {
+        return $module->registerHook('actionObjectSpecificPriceRuleUpdateBefore')
+            && $module->registerHook('actionObjectSpecificPriceRuleDeleteBefore')
+            && $module->registerHook('actionAdminSpecificPriceRuleControllerDeleteBefore')
+            && $module->registerHook('actionAdminSpecificPriceRuleControllerBulkdeleteBefore');
+    });
 
     // A failed cache clear must not fail the upgrade; the merchant can clear it by hand.
     try {

@@ -47,7 +47,7 @@ The mailbox and the messaging apps are connected in Emporiqa, not in this module
 
 ## Configuration
 
-All settings are managed from the module configuration page (**Modules > Emporiqa > Configure**):
+All settings are managed from the module configuration page (**Modules > Emporiqa > Configure**). On a multistore install all shops share these settings and the connection, so give employees the permission to configure this module only if they may manage all the shops.
 
 **Connection Settings**
 
@@ -101,6 +101,9 @@ Re-run a full sync from the **Sync** tab when:
 
 - You see one of the "catalog-wide change" warnings in the PrestaShop log
 - You add a new shop in multi-shop mode (existing products won't carry the new shop's data until something else touches them)
+- You change a stock setting of the whole shop: stock management, orders of out-of-stock products, or the default pack stock behavior
+- You change who sees prices: catalog mode, or **Show prices** of the Visitor customer group. A price your product page hides from visitors is not sent to Emporiqa
+- You switch taxes on or off for the whole shop
 - You import products in bulk from a CSV file (PrestaShop sometimes bypasses standard save hooks during bulk imports)
 - A custom script, migration, or another module writes catalog data directly to the database
 - Emporiqa was unreachable for an extended period (network outage, planned maintenance, expired credentials)
@@ -121,7 +124,7 @@ These flags are part of the full product and combination payload, not the lightw
 
 A combination carries no `descriptions`, `categories`, `brands`, `variation_attributes` or `is_parent`: Emporiqa takes the first three from its product and ignores them on a combination.
 
-A product is sent for the shops where it is active and not hidden with **Visibility: Nowhere**; setting a product to Nowhere removes it from Emporiqa. On a multistore install, a combination is sent only for the shops that sell it, and the product's stock in a shop counts only those combinations. The `links` are the product's own URL in each shop and language, built as your storefront builds it (with the category, when your product URL format has one).
+A product is sent for the shops where it is active and not hidden with **Visibility: Nowhere**; setting a product to Nowhere removes it from Emporiqa. A product closed to visitors by customer group is still sent, and the chat describes it to everyone. On a multistore install, each shop's prices, currencies, exchange rates and minimum quantities are its own, whichever shop is chosen in the back office; a product deleted or switched off in one shop, or a page deleted there, stays in the chat of the others. A combination is sent only for the shops that sell it, and the product's stock in a shop counts only those combinations. A pack's stock is counted as PrestaShop counts it, by the **Pack stock behavior** set for the pack or the shop. The `links` are the product's own URL in each shop and language, built as your storefront builds it (with the category, when your product URL format has one).
 
 ## Module structure
 
@@ -142,6 +145,7 @@ emporiqa/
 │   ├── EmporiqaOrdersByEmail.php     # The newest orders placed with one email address, for your team (orders_by_email)
 │   ├── EmporiqaJsonResponse.php      # The one JSON response helper (PHP 7 parseable)
 │   ├── EmporiqaLanguageHelper.php    # Language mapping utilities
+│   ├── EmporiqaModuleShops.php       # Keeps the module enabled in every shop while an update registers hooks
 │   ├── EmporiqaOrderFormatter.php    # Order payload formatting
 │   ├── EmporiqaOrderStatus.php       # Order status lookup, dedupe and rate limit
 │   ├── EmporiqaOrderTrackingEndpoint.php # Order tracking body (rate limited like order_status)
@@ -185,11 +189,12 @@ emporiqa/
 | `displayHeader` | Embeds the chat widget on the storefront; at most every 15 minutes, re-sends the products whose dated promo started or ended |
 | `actionProductSave` | Syncs product on create/update |
 | `actionProductDelete` | Sends delete event for product and its variations |
+| `actionObjectProductDeleteAfter` | Multistore: re-syncs a product deleted in some of its shops only, for the shops that keep it |
 | `actionObjectCombination{Add,Update,Delete}After` | Syncs parent product when combinations change |
-| `actionObjectCms{Add,Update,Delete}After` | Syncs CMS pages on create/update/delete |
+| `actionObjectCms{Add,Update,Delete}After` | Syncs CMS pages on create/update/delete; a page deleted in one shop only stays in the others |
 | `actionValidateOrder` | Captures chat session ID and sends order.completed event |
 | `actionOrderStatusPostUpdate` | Sends order.completed for late payment captures |
-| `actionUpdateQuantity` | Emits a lightweight `product.availability` event when stock changes (no full product rebuild) |
+| `actionUpdateQuantity` | Emits a lightweight `product.availability` event for the product and each of its combinations when stock changes (no full product rebuild), and for the packs that hold it; selling a pack does the same for the products in it |
 | `actionProductOutOfStock` | Emits a `product.availability` event on stock-boundary transitions |
 | `actionObjectSpecificPrice{Add,Update,Delete}After` | Re-syncs the affected product when a specific price (promo, per-group reduction, quantity-based volume discount) is created, edited or deleted |
 | `actionObjectSpecificPriceRule{Update,Delete}Before` | Re-syncs the products a catalog price rule covered, so a deleted or narrowed rule stops showing its discount |
@@ -200,6 +205,7 @@ emporiqa/
 | `actionObjectCartRule{Add,Update,Delete}After` | Logs an actionable warning so the merchant can run a full sync (catalog-wide impact) |
 | `actionObjectCurrencyUpdateAfter` | Logs an actionable warning so the merchant can run a full sync (catalog-wide price impact) |
 | `actionObjectTaxUpdateAfter` / `actionObjectTaxRulesGroupUpdateAfter` | Logs an actionable warning so the merchant can run a full sync (catalog-wide price impact) |
+| `actionObjectGroupUpdateAfter` / `actionAdminGroupsControllerChange_show_prices_valBefore` / `actionProductPreferencesPageGeneralSave` | Logs an actionable warning so the merchant can run a full sync (catalog-wide price impact) |
 | `actionObjectLanguageAddAfter` | Logs an actionable warning so the merchant can run a full sync (new locale needs back-fill) |
 
 ## Extensibility hooks

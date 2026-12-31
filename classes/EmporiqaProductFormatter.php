@@ -22,6 +22,7 @@ class EmporiqaProductFormatter
     private static $imageTypeCache = [];
     private static $currencyObjCache = [];
     private static $categoryRewriteCache = [];
+    private static $taxCalculators = [];
 
     /** @var EmporiqaChannelResolver */
     private $channelResolver;
@@ -47,6 +48,7 @@ class EmporiqaProductFormatter
         self::$manufacturerCache = [];
         self::$currencyObjCache = [];
         self::$categoryRewriteCache = [];
+        self::$taxCalculators = [];
     }
 
     /**
@@ -91,10 +93,6 @@ class EmporiqaProductFormatter
         // Shared fields (not channel/language-dependent)
         $brand = $this->getProductBrand($product);
         $defaultLangId = (int) Configuration::get('PS_LANG_DEFAULT');
-        $parentMinQty = (int) $product->minimal_quantity;
-        if ($parentMinQty < 1) {
-            $parentMinQty = 1;
-        }
 
         // Collect all unique languages across all channels, then fetch combinations once per language
         $allLangIds = [];
@@ -168,8 +166,12 @@ class EmporiqaProductFormatter
         $allStocks = [];
         $allImages = [];
         $allVariationAttributes = [];
+        $allMinQty = [];
+        $availableForOrder = false;
+        $combinationImages = [];
+        $combinationData = [];
 
-        foreach ($contexts as $channelKey => $ctx) {
+        foreach ($this->channelResolver->eachShop($contexts) as $channelKey => $ctx) {
             $channelKeys[] = $channelKey;
             $shopId = $ctx['shop_id'];
 
@@ -195,7 +197,7 @@ class EmporiqaProductFormatter
             // offered there.
             $shopPaIds = [];
             foreach (array_keys($groupedCombinations) as $paId) {
-                if (in_array($shopId, $combinationShops[$paId] ?? [], true)) {
+                if (isset($combinationShops[$paId][$shopId])) {
                     $shopPaIds[] = $paId;
                 }
             }
@@ -215,7 +217,7 @@ class EmporiqaProductFormatter
 
                 $links[$iso] = $this->getProductLink($shopLink, $shopProduct, $langId, $shopId);
 
-                $featureMap = self::featureMap($shopProduct->getFrontFeatures($langId) ?: []);
+                $featureMap = self::featureMap($this->getFeatures($shopProduct, $langId));
                 $attributes[$iso] = !empty($featureMap) ? $featureMap : new stdClass();
 
                 $categories[$iso] = $this->getCategoryPaths($shopProduct, $langId, $shopId);
@@ -245,7 +247,7 @@ class EmporiqaProductFormatter
                     $parentPaId = isset($groupedCombinations[$defaultPaId]) ? $defaultPaId : key($groupedCombinations);
                 }
             }
-            $allPrices[$channelKey] = $this->buildPriceEntries($productId, $parentPaId, $ctx['currencies'], $shopId, true);
+            $allPrices[$channelKey] = $this->buildPriceEntries($shopProduct, $parentPaId, $ctx['currencies'], $shopId, true);
 
             // Stock & availability per shop: the sum of the combinations it
             // sells; with none sold there, the product is sold as a simple one.
@@ -255,12 +257,7 @@ class EmporiqaProductFormatter
                 foreach ($shopPaIds as $paId) {
                     $qty = $this->getStockQuantity($productId, $shopId, $paId);
                     $parentStock += $qty;
-                    $comboStatus = $this->getAvailabilityStatus($shopProduct, $qty, $paId, $shopId);
-                    if ($comboStatus === 'available') {
-                        $parentAvailability = 'available';
-                    } elseif ($comboStatus === 'backorder' && $parentAvailability !== 'available') {
-                        $parentAvailability = 'backorder';
-                    }
+                    $parentAvailability = self::bestStatus($parentAvailability, $this->getAvailabilityStatus($shopProduct, $qty, $paId, $shopId));
                 }
             } else {
                 $parentStock = $this->getStockQuantity($productId, $shopId);
@@ -309,15 +306,27 @@ class EmporiqaProductFormatter
                 }
                 $allVariationAttributes[$channelKey] = $varAttrs;
             }
-        }
 
-        // Per-channel min order quantity. Mirrors `prices` / `stock_quantities`
-        // shape so PS multi-shop overrides have a place to live. Today we
-        // send the product-level value for every channel; per-shop reads
-        // from `ps_product_shop.minimal_quantity` can fill these in later.
-        $allMinQty = [];
-        foreach ($channelKeys as $ck) {
-            $allMinQty[$ck] = $parentMinQty;
+            $allMinQty[$channelKey] = max(1, (int) $shopProduct->minimal_quantity);
+            // One value for all shops: a shop that does not sell the product
+            // refuses it in its own cart.
+            $availableForOrder = $availableForOrder || $shopProduct->available_for_order;
+
+            foreach ($shopPaIds as $paId) {
+                if (!isset($combinationImages[$paId])) {
+                    $combinationImages[$paId] = Image::getImages($defaultLangId, $productId, $paId) ?: [];
+                }
+                $combinationData[$paId][$channelKey] = $this->combinationInShop(
+                    $shopProduct,
+                    $paId,
+                    $groupedCombinations[$paId],
+                    $combinationsByLang,
+                    $combinationImages[$paId],
+                    $ctx,
+                );
+                $minQty = $combinationShops[$paId][$shopId];
+                $combinationData[$paId][$channelKey]['min_order_quantities'] = $minQty < 1 ? $allMinQty[$channelKey] : $minQty;
+            }
         }
 
         // Per-channel maximum order quantity. Mirrors the `min_order_quantities`
@@ -328,10 +337,6 @@ class EmporiqaProductFormatter
         foreach ($channelKeys as $ck) {
             $allMaxQty[$ck] = null;
         }
-
-        $availableForOrder = (bool) $product->available_for_order;
-        $productCondition = !empty($product->condition) ? (string) $product->condition : null;
-        $isVirtual = (bool) $product->is_virtual;
 
         $parentData = [
             'identification_number' => 'product-' . $productId,
@@ -350,8 +355,8 @@ class EmporiqaProductFormatter
             'min_order_quantities' => $allMinQty,
             'max_order_quantities' => $allMaxQty,
             'available_for_order' => $availableForOrder,
-            'condition' => $productCondition,
-            'is_virtual' => $isVirtual,
+            'condition' => !empty($product->condition) ? (string) $product->condition : null,
+            'is_virtual' => (bool) $product->is_virtual,
             'parent_sku' => null,
             'is_parent' => $hasVariations,
             'variation_attributes' => !empty($allVariationAttributes) ? $allVariationAttributes : new stdClass(),
@@ -363,22 +368,10 @@ class EmporiqaProductFormatter
 
         $result = [$parentData];
 
-        if ($hasCombinations) {
-            foreach ($groupedCombinations as $paId => $comboGroup) {
-                $variationData = $this->formatCombination(
-                    $product,
-                    $paId,
-                    $comboGroup,
-                    $parentSku,
-                    $contexts,
-                    $combinationShops[$paId] ?? [],
-                    $combinationsByLang,
-                    $parentMinQty,
-                    $syncSessionId,
-                );
-                if ($variationData) {
-                    $result[] = $variationData;
-                }
+        // A combination sold in none of these shops is not sent.
+        foreach ($groupedCombinations as $paId => $comboGroup) {
+            if (isset($combinationData[$paId])) {
+                $result[] = $this->formatCombination($paId, $comboGroup, $combinationData[$paId], $parentData);
             }
         }
 
@@ -394,15 +387,11 @@ class EmporiqaProductFormatter
      * by the stock-only hook path so a bare quantity tick doesn't rebuild
      * and re-ship the whole product.
      *
-     * For a SIMPLE product, returns the single `product-{id}` entry (its own
-     * availability). For a product WITH combinations, returns one entry per
-     * combination (`variation-{paId}`) and intentionally OMITS the
-     * `product-{id}` parent aggregate: Emporiqa derives a parent's aggregate
-     * availability/stock on-demand from its combinations at read time, so
-     * shipping the aggregate on a stock tick would only refresh a stored field
-     * nothing reads. (The full event still emits the parent — it carries
-     * fields that ARE read, e.g. the price range.) Each entry is the SHARED
-     * availability contract:
+     * Returns the `product-{id}` entry, then one per combination
+     * (`variation-{paId}`). The product's own entry is the aggregate of its
+     * combinations, as in the full event: Emporiqa's search leaves out
+     * products whose stored availability is out of stock. Each entry is the
+     * SHARED availability contract:
      *   identification_number, sku, availability_statuses{}, stock_quantities{}
      *
      * @param Product $product
@@ -463,44 +452,23 @@ class EmporiqaProductFormatter
         $combinationShops = $hasVariations ? $this->getCombinationShopIds($productId) : [];
 
         $result = [];
-
-        // Simple product (no combinations): the `product-{id}` entry IS the
-        // item, not an aggregate of children, so it must be emitted. For a
-        // product WITH combinations the parent aggregate is omitted (derived
-        // on-demand by Emporiqa); only the combination entries below ship.
-        if (!$hasVariations) {
-            $parentAvailabilities = [];
-            $parentStocks = [];
-            foreach ($contexts as $channelKey => $ctx) {
-                $shopId = $ctx['shop_id'];
-
-                // No shop-scoped reload needed: getAvailabilityStatus reads
-                // only the product id, and the shop dimension is applied via
-                // the $shopId argument (stock query + out_of_stock lookup).
-                $parentStock = $this->getStockQuantity($productId, $shopId);
-                $parentAvailabilities[$channelKey] = $this->getAvailabilityStatus($product, $parentStock, null, $shopId);
-                $parentStocks[$channelKey] = $parentStock;
-            }
-
-            $result[] = [
-                'identification_number' => 'product-' . $productId,
-                'sku' => $parentSku,
-                'availability_statuses' => $parentAvailabilities,
-                'stock_quantities' => $parentStocks,
-            ];
-        }
+        $parentAvailabilities = [];
+        $parentStocks = [];
 
         foreach ($groupedCombinations as $paId => $combo) {
             $comboAvailabilities = [];
             $comboStocks = [];
             foreach ($contexts as $channelKey => $ctx) {
                 $shopId = $ctx['shop_id'];
-                if (!in_array($shopId, $combinationShops[$paId] ?? [], true)) {
+                if (!isset($combinationShops[$paId][$shopId])) {
                     continue;
                 }
                 $qty = $this->getStockQuantity($productId, $shopId, $paId);
+                $status = $this->getAvailabilityStatus($product, $qty, $paId, $shopId);
                 $comboStocks[$channelKey] = $qty;
-                $comboAvailabilities[$channelKey] = $this->getAvailabilityStatus($product, $qty, $paId, $shopId);
+                $comboAvailabilities[$channelKey] = $status;
+                $parentStocks[$channelKey] = ($parentStocks[$channelKey] ?? 0) + $qty;
+                $parentAvailabilities[$channelKey] = self::bestStatus($parentAvailabilities[$channelKey] ?? 'out_of_stock', $status);
             }
             if (empty($comboStocks)) {
                 continue;
@@ -515,33 +483,41 @@ class EmporiqaProductFormatter
             ];
         }
 
+        // A shop that sells no combination sells the product as a simple one.
+        foreach ($contexts as $channelKey => $ctx) {
+            if (!isset($parentStocks[$channelKey])) {
+                $parentStocks[$channelKey] = $this->getStockQuantity($productId, $ctx['shop_id']);
+                $parentAvailabilities[$channelKey] = $this->getAvailabilityStatus($product, $parentStocks[$channelKey], null, $ctx['shop_id']);
+            }
+        }
+        array_unshift($result, [
+            'identification_number' => 'product-' . $productId,
+            'sku' => $parentSku,
+            'availability_statuses' => $parentAvailabilities,
+            'stock_quantities' => $parentStocks,
+        ]);
+
         return $result;
     }
 
-    private function formatCombination(
-        Product $product,
-        $paId,
-        array $comboGroup,
-        $parentSku,
-        array $contexts,
-        array $shopIds,
-        array $combinationsByLang,
-        $parentMinQty = 1,
-        $syncSessionId = null,
-    ) {
-        $productId = (int) $product->id;
-
-        // Only the channels of the shops that sell this combination.
-        $channelKeys = [];
-        foreach ($contexts as $channelKey => $ctx) {
-            if (in_array($ctx['shop_id'], $shopIds, true)) {
-                $channelKeys[] = $channelKey;
-            }
-        }
-        if (empty($channelKeys)) {
-            return null;
-        }
-        $defaultLangId = (int) Configuration::get('PS_LANG_DEFAULT');
+    /**
+     * What one shop shows of a combination, under format()'s keys. Runs with
+     * that shop as PrestaShop's current one.
+     *
+     * @param Product $shopProduct the product loaded for this shop
+     * @param int $paId
+     * @param array $comboGroup the combination's rows in the grouping language
+     * @param array $combinationsByLang rows of every combination per language
+     * @param array $combinationImages the combination's own images
+     * @param array $ctx the shop's context
+     *
+     * @return array<string, mixed>
+     */
+    private function combinationInShop(Product $shopProduct, $paId, array $comboGroup, array $combinationsByLang, array $combinationImages, array $ctx)
+    {
+        $productId = (int) $shopProduct->id;
+        $shopId = $ctx['shop_id'];
+        $shopLink = new Link(null, null);
 
         $defaultAttributes = [];
         foreach ($comboGroup as $combo) {
@@ -552,147 +528,110 @@ class EmporiqaProductFormatter
             }
         }
 
-        $allNames = [];
-        $allLinks = [];
-        $allAttributes = [];
-        $allPrices = [];
-        $allAvailabilities = [];
-        $allStocks = [];
-        $allImages = [];
-        $combinationImages = Image::getImages($defaultLangId, $productId, $paId);
+        $names = [];
+        $links = [];
+        $attributes = [];
 
-        foreach ($contexts as $channelKey => $ctx) {
-            if (!in_array($channelKey, $channelKeys, true)) {
+        foreach ($ctx['enabled_languages'] as $iso) {
+            $langId = isset($ctx['languages'][$iso]) ? $ctx['languages'][$iso] : null;
+            if (!$langId) {
                 continue;
             }
-            $shopId = $ctx['shop_id'];
-            $shopLink = new Link(null, null);
 
-            // Reload Product scoped to this shop — see note in format().
-            $shopProduct = new Product($productId, false, null, $shopId);
-            if (!Validate::isLoadedObject($shopProduct)) {
-                $shopProduct = $product;
-            }
+            $name = is_array($shopProduct->name) ? ($shopProduct->name[$langId] ?? reset($shopProduct->name)) : $shopProduct->name;
 
-            $names = [];
-            $links = [];
-            $attributes = [];
-
-            foreach ($ctx['enabled_languages'] as $iso) {
-                $langId = isset($ctx['languages'][$iso]) ? $ctx['languages'][$iso] : null;
-                if (!$langId) {
-                    continue;
-                }
-
-                $name = is_array($shopProduct->name) ? ($shopProduct->name[$langId] ?? reset($shopProduct->name)) : $shopProduct->name;
-
-                $langAttributes = [];
-                if (isset($combinationsByLang[$iso])) {
-                    foreach ($combinationsByLang[$iso] as $lc) {
-                        if ((int) $lc['id_product_attribute'] === (int) $paId) {
-                            $gn = $lc['group_name'] ?? '';
-                            $an = $lc['attribute_name'] ?? '';
-                            if ($gn && $an !== '') {
-                                $langAttributes[$gn] = $an;
-                            }
+            $langAttributes = [];
+            if (isset($combinationsByLang[$iso])) {
+                foreach ($combinationsByLang[$iso] as $lc) {
+                    if ((int) $lc['id_product_attribute'] === (int) $paId) {
+                        $gn = $lc['group_name'] ?? '';
+                        $an = $lc['attribute_name'] ?? '';
+                        if ($gn && $an !== '') {
+                            $langAttributes[$gn] = $an;
                         }
                     }
                 }
-
-                $attrForSuffix = !empty($langAttributes) ? $langAttributes : $defaultAttributes;
-                if (!empty($attrForSuffix)) {
-                    $name .= ' - ' . implode(' / ', array_values($attrForSuffix));
-                }
-                $names[$iso] = $name ?: '';
-
-                $links[$iso] = $this->getProductLink($shopLink, $shopProduct, $langId, $shopId, $paId);
-
-                $attributes[$iso] = !empty($langAttributes) ? $langAttributes : (!empty($defaultAttributes) ? $defaultAttributes : new stdClass());
             }
 
-            // Empty PHP arrays serialize as JSON []; the API expects {} (dict).
-            $allNames[$channelKey] = !empty($names) ? $names : new stdClass();
-            $allLinks[$channelKey] = !empty($links) ? $links : new stdClass();
-            $allAttributes[$channelKey] = !empty($attributes) ? $attributes : new stdClass();
-
-            if (!empty($combinationImages)) {
-                $varImages = [];
-                $imageTypeName = $this->getImageTypeName('large');
-                foreach ($combinationImages as $img) {
-                    $varImages[] = $ctx['domain'] . '/img/p/' . $this->getImagePath($img['id_image']) . '-' . $imageTypeName . '.jpg';
-                }
-            } else {
-                $varImages = $this->getProductImages($shopProduct, $ctx['domain']);
+            $attrForSuffix = !empty($langAttributes) ? $langAttributes : $defaultAttributes;
+            if (!empty($attrForSuffix)) {
+                $name .= ' - ' . implode(' / ', array_values($attrForSuffix));
             }
-            $allImages[$channelKey] = array_values(array_unique($varImages));
+            $names[$iso] = $name ?: '';
 
-            $allPrices[$channelKey] = $this->buildPriceEntries($productId, $paId, $ctx['currencies'], $shopId);
+            $links[$iso] = $this->getProductLink($shopLink, $shopProduct, $langId, $shopId, $paId);
 
-            $stock = $this->getStockQuantity($productId, $shopId, $paId);
-            $allStocks[$channelKey] = $stock;
-            $allAvailabilities[$channelKey] = $this->getAvailabilityStatus($shopProduct, $stock, $paId, $shopId);
+            $attributes[$iso] = !empty($langAttributes) ? $langAttributes : (!empty($defaultAttributes) ? $defaultAttributes : new stdClass());
         }
 
+        if (!empty($combinationImages)) {
+            $images = [];
+            $imageTypeName = $this->getImageTypeName('large');
+            foreach ($combinationImages as $img) {
+                $images[] = $ctx['domain'] . '/img/p/' . $this->getImagePath($img['id_image']) . '-' . $imageTypeName . '.jpg';
+            }
+        } else {
+            $images = $this->getProductImages($shopProduct, $ctx['domain']);
+        }
+
+        $stock = $this->getStockQuantity($productId, $shopId, $paId);
+
+        // Empty PHP arrays serialize as JSON []; the API expects {} (dict).
+        return [
+            'names' => !empty($names) ? $names : new stdClass(),
+            'links' => !empty($links) ? $links : new stdClass(),
+            'attributes' => !empty($attributes) ? $attributes : new stdClass(),
+            'prices' => $this->buildPriceEntries($shopProduct, $paId, $ctx['currencies'], $shopId),
+            'availability_statuses' => $this->getAvailabilityStatus($shopProduct, $stock, $paId, $shopId),
+            'stock_quantities' => $stock,
+            'images' => array_values(array_unique($images)),
+        ];
+    }
+
+    /**
+     * @param int $paId
+     * @param array $comboGroup the combination's rows in the grouping language
+     * @param array<string, array> $perShop channel key => combinationInShop()
+     * @param array $parentData the product's own payload
+     *
+     * @return array
+     */
+    private function formatCombination($paId, array $comboGroup, array $perShop, array $parentData)
+    {
         $reference = '';
         if (!empty($comboGroup[0]['reference'])) {
             $reference = $comboGroup[0]['reference'];
         }
 
-        // Per-variation minimum order quantity lives on
-        // `ps_product_attribute.minimal_quantity` (note: PS uses
-        // `minimal_` everywhere -- the `minimum_` spelling was a typo).
-        // Inherit the parent's minimal_quantity when the combination has
-        // none (column default 1).
-        $variationMinQty = isset($comboGroup[0]['minimal_quantity']) ? (int) $comboGroup[0]['minimal_quantity'] : 0;
-        if ($variationMinQty < 1) {
-            $variationMinQty = $parentMinQty > 0 ? (int) $parentMinQty : 1;
-        }
-
-        // No per-shop dimension for combination min_qty in PS, so the same
-        // value goes to every channel for shape consistency with the parent.
-        $allMinQty = [];
-        foreach ($channelKeys as $ck) {
-            $allMinQty[$ck] = $variationMinQty;
-        }
-
-        // Per-channel maximum order quantity. Mirrors `min_order_quantities`.
         // PrestaShop core has NO native max-per-order field, so this is a
         // placeholder that always emits null (= no limit) for every channel
         // unless a future custom field is added.
         $allMaxQty = [];
-        foreach ($channelKeys as $ck) {
+        foreach (array_keys($perShop) as $ck) {
             $allMaxQty[$ck] = null;
         }
 
-        // Product-level flags (combinations inherit them from the parent).
-        $availableForOrder = (bool) $product->available_for_order;
-        $productCondition = !empty($product->condition) ? (string) $product->condition : null;
-        $isVirtual = (bool) $product->is_virtual;
-
         // Emporiqa stores a combination as a lean row: descriptions, categories
         // and brands come from the parent, and variation_attributes / is_parent
-        // are fixed for a combination, so they are not sent.
+        // are fixed for a combination, so they are not sent. The product-level
+        // flags are the parent's.
         $data = [
             'identification_number' => 'variation-' . $paId,
             'sku' => $reference ?: 'variation-' . $paId,
-            'channels' => $channelKeys,
-            'names' => $allNames,
-            'links' => $allLinks,
-            'attributes' => $allAttributes,
-            'prices' => $allPrices,
-            'availability_statuses' => $allAvailabilities,
-            'stock_quantities' => $allStocks,
-            'images' => $allImages,
-            'min_order_quantities' => $allMinQty,
-            'max_order_quantities' => $allMaxQty,
-            'available_for_order' => $availableForOrder,
-            'condition' => $productCondition,
-            'is_virtual' => $isVirtual,
-            'parent_sku' => $parentSku,
+            'channels' => array_keys($perShop),
         ];
-
-        if ($syncSessionId) {
-            $data['sync_session_id'] = $syncSessionId;
+        foreach ($perShop as $channelKey => $shopData) {
+            foreach ($shopData as $field => $value) {
+                $data[$field][$channelKey] = $value;
+            }
+        }
+        $data['max_order_quantities'] = $allMaxQty;
+        foreach (['available_for_order', 'condition', 'is_virtual'] as $flag) {
+            $data[$flag] = $parentData[$flag];
+        }
+        $data['parent_sku'] = $parentData['sku'];
+        if (isset($parentData['sync_session_id'])) {
+            $data['sync_session_id'] = $parentData['sync_session_id'];
         }
 
         return $data;
@@ -763,17 +702,25 @@ class EmporiqaProductFormatter
      */
     private function getCombinations(Product $product, $langId)
     {
-        if (!Shop::isFeatureActive()) {
+        return $this->channelResolver->inAllShops(function () use ($product, $langId) {
             return $product->getAttributeCombinations($langId);
-        }
-        $context = Shop::getContext();
-        $contextId = Shop::getContextShopID() ?: Shop::getContextShopGroupID();
-        Shop::setContext(Shop::CONTEXT_ALL);
-        try {
-            return $product->getAttributeCombinations($langId);
-        } finally {
-            Shop::setContext($context, $contextId);
-        }
+        });
+    }
+
+    /**
+     * The product's features. PrestaShop reads those of the chosen shop and
+     * keeps the first answer for every shop, so they are read for all shops.
+     *
+     * @param Product $product
+     * @param int $langId
+     *
+     * @return array
+     */
+    private function getFeatures(Product $product, $langId)
+    {
+        return $this->channelResolver->inAllShops(function () use ($product, $langId) {
+            return $product->getFrontFeatures($langId);
+        }) ?: [];
     }
 
     /**
@@ -833,29 +780,47 @@ class EmporiqaProductFormatter
     }
 
     /**
-     * The shops each combination of the product is sold in (its
-     * product_attribute_shop rows).
+     * The shops that sell each combination of the product (its
+     * product_attribute_shop rows), with its minimum quantity there.
      *
-     * @return array<int, int[]> combination id => shop ids
+     * @return array<int, array<int, int>> combination id => shop id => minimum
      */
     private function getCombinationShopIds($productId)
     {
         $rows = Db::getInstance()->executeS(
-            'SELECT pas.`id_product_attribute`, pas.`id_shop` FROM `' . _DB_PREFIX_ . 'product_attribute_shop` pas'
+            'SELECT pas.`id_product_attribute`, pas.`id_shop`, pas.`minimal_quantity` FROM `' . _DB_PREFIX_ . 'product_attribute_shop` pas'
             . ' INNER JOIN `' . _DB_PREFIX_ . 'product_attribute` pa ON pa.`id_product_attribute` = pas.`id_product_attribute`'
             . ' WHERE pa.`id_product` = ' . (int) $productId,
         );
         $shops = [];
         foreach ($rows ?: [] as $row) {
-            $shops[(int) $row['id_product_attribute']][] = (int) $row['id_shop'];
+            $shops[(int) $row['id_product_attribute']][(int) $row['id_shop']] = (int) $row['minimal_quantity'];
         }
 
         return $shops;
     }
 
+    /**
+     * A product is as available as its most available combination.
+     */
+    private static function bestStatus($one, $other)
+    {
+        foreach (['available', 'backorder'] as $status) {
+            if ($one === $status || $other === $status) {
+                return $status;
+            }
+        }
+
+        return 'out_of_stock';
+    }
+
     private function getAvailabilityStatus(Product $product, $stock, $paId = null, $shopId = null)
     {
         if ($stock > 0) {
+            return 'available';
+        }
+        // With its stock management off, PrestaShop sells everything.
+        if (!Configuration::get('PS_STOCK_MANAGEMENT', null, null, $shopId)) {
             return 'available';
         }
 
@@ -864,7 +829,7 @@ class EmporiqaProductFormatter
             return 'backorder';
         }
         if ($outOfStockBehavior === 2) {
-            $globalAllow = (bool) Configuration::get('PS_ORDER_OUT_OF_STOCK');
+            $globalAllow = (bool) Configuration::get('PS_ORDER_OUT_OF_STOCK', null, null, $shopId);
 
             return $globalAllow ? 'backorder' : 'out_of_stock';
         }
@@ -902,6 +867,17 @@ class EmporiqaProductFormatter
 
     private function getStockQuantity($productId, $shopId, $paId = null)
     {
+        // PrestaShop counts a pack from its own stock, from the products in
+        // it or from both, as set for the pack and the shop.
+        if (Pack::isPack((int) $productId)) {
+            foreach ($this->channelResolver->eachShop([['shop_id' => $shopId]]) as $shop) {
+                // These entries are of the shop asked before this one.
+                Cache::clean('StockAvailable::getQuantityAvailableByProduct_*-0');
+
+                return (int) Product::getQuantity((int) $productId, $paId ? (int) $paId : null);
+            }
+        }
+
         return (int) StockAvailable::getQuantityAvailableByProduct(
             (int) $productId,
             $paId ? (int) $paId : 0,
@@ -988,7 +964,7 @@ class EmporiqaProductFormatter
         return $result;
     }
 
-    private function buildPriceEntries($productId, $paId = null, $currencies = null, $shopId = null, $isParent = false)
+    private function buildPriceEntries(Product $product, $paId = null, $currencies = null, $shopId = null, $isParent = false)
     {
         // The synced price is what an anonymous visitor in the shop's default
         // country pays, whoever's request runs the sync: one at the end of a
@@ -999,10 +975,116 @@ class EmporiqaProductFormatter
             new Customer(),
             new Country((int) Configuration::get('PS_COUNTRY_DEFAULT')),
             0,
-            function () use ($productId, $paId, $currencies, $shopId, $isParent) {
-                return $this->priceEntriesInContext($productId, $paId, $currencies, $shopId, $isParent);
+            function () use ($product, $paId, $currencies, $shopId, $isParent) {
+                if (!$this->showsPrice($product)) {
+                    return [];
+                }
+                $managers = Shop::isFeatureActive() ? $this->setShopTaxes((int) $product->id) : [];
+                try {
+                    return $this->priceEntriesInContext((int) $product->id, $paId, $currencies, $shopId, $isParent);
+                } finally {
+                    foreach ($managers as $manager) {
+                        $manager->tax_calculator = null;
+                    }
+                }
             },
         );
+    }
+
+    /**
+     * PrestaShop reads the tax switch (PS_TAX) once per request: every shop is
+     * then priced with or without taxes like the first one that asked. This
+     * gives the product's tax managers the current shop's own calculator.
+     *
+     * @param int $productId
+     *
+     * @return TaxRulesTaxManager[] the managers to reset after pricing
+     */
+    private function setShopTaxes($productId)
+    {
+        $visitor = Address::initialize(null, true);
+        $address = new Address();
+        $address->id_country = (int) $visitor->id_country;
+        $address->id_state = (int) $visitor->id_state;
+        $address->postcode = $visitor->postcode;
+
+        $managers = [];
+        $ruleGroups = [
+            (int) Product::getIdTaxRulesGroupByIdProduct($productId, $this->context),
+            (int) Configuration::get('PS_ECOTAX_TAX_RULES_GROUP_ID'),
+        ];
+        foreach (array_unique($ruleGroups) as $ruleGroupId) {
+            $manager = TaxManagerFactory::getManager($address, $ruleGroupId);
+            // Another module can bring its own.
+            if (!$manager instanceof TaxRulesTaxManager) {
+                continue;
+            }
+            $managers[] = $manager;
+            if (!Configuration::get('PS_TAX')) {
+                $manager->tax_calculator = new TaxCalculator([]);
+            } elseif (!$manager->getTaxCalculator()->taxes) {
+                $manager->tax_calculator = $this->taxCalculator($address, $ruleGroupId);
+            }
+        }
+
+        return $managers;
+    }
+
+    /**
+     * TaxRulesTaxManager::getTaxCalculator() without its tax switch.
+     *
+     * @param Address $address
+     * @param int $ruleGroupId
+     *
+     * @return TaxCalculator
+     */
+    private function taxCalculator(Address $address, $ruleGroupId)
+    {
+        $postcode = $address->postcode ?: 0;
+        $key = $address->id_country . '-' . $address->id_state . '-' . $postcode . '-' . $ruleGroupId;
+        if (isset(self::$taxCalculators[$key])) {
+            return self::$taxCalculators[$key];
+        }
+
+        $zip = "'" . pSQL($postcode) . "'";
+        $rules = Db::getInstance()->executeS(
+            'SELECT tr.`id_tax`, tr.`behavior` FROM `' . _DB_PREFIX_ . 'tax_rule` tr'
+            . ' JOIN `' . _DB_PREFIX_ . 'tax_rules_group` trg ON trg.`id_tax_rules_group` = tr.`id_tax_rules_group`'
+            . ' WHERE trg.`active` = 1 AND tr.`id_tax_rules_group` = ' . (int) $ruleGroupId
+            . ' AND tr.`id_country` = ' . (int) $address->id_country
+            . ' AND tr.`id_state` IN (0, ' . (int) $address->id_state . ')'
+            . ' AND (' . $zip . ' BETWEEN tr.`zipcode_from` AND tr.`zipcode_to`'
+            . ' OR (tr.`zipcode_to` = 0 AND tr.`zipcode_from` IN (0, ' . $zip . ')))'
+            . ' ORDER BY tr.`zipcode_from` DESC, tr.`zipcode_to` DESC, tr.`id_state` DESC, tr.`id_country` DESC'
+        ) ?: [];
+
+        // The most specific rule says how the taxes combine.
+        $taxes = [];
+        foreach ($rules as $rule) {
+            $taxes[] = new Tax((int) $rule['id_tax']);
+            if ((int) $rule['behavior'] === 0) {
+                break;
+            }
+        }
+
+        return self::$taxCalculators[$key] = new TaxCalculator($taxes, $rules ? (int) $rules[0]['behavior'] : 0);
+    }
+
+    /**
+     * Whether the product page shows a price to the customer withPriceContext
+     * set, as PrestaShop decides it: ProductPresentationSettings::shouldShowPrice()
+     * and the product's own "Show price".
+     *
+     * @param Product $product loaded for the current shop
+     *
+     * @return bool
+     */
+    public function showsPrice(Product $product)
+    {
+        // null: not readable, which counts as shown.
+        return !in_array($product->show_price, [false, 0, '0'], true)
+            && Configuration::showPrices()
+            && (!Configuration::get('PS_CATALOG_MODE') || Configuration::get('PS_CATALOG_MODE_WITH_PRICES'));
     }
 
     /**
@@ -1060,14 +1142,6 @@ class EmporiqaProductFormatter
             $currencies = $default ? [['id_currency' => $default->id, 'iso_code' => $default->iso_code]] : [];
         }
 
-        // Base context for price computation, shop-scoped for multi-shop so
-        // per-shop pricing (ps_product_shop) resolves correctly.
-        $baseContext = $this->context;
-        if ($shopId && Shop::isFeatureActive() && (int) $shopId !== (int) $baseContext->shop->id) {
-            $baseContext = $baseContext->cloneContext();
-            $baseContext->shop = new Shop((int) $shopId);
-        }
-
         $address = $this->taxAddressId ?: null;
         $useTax = Group::getPriceDisplayMethod((int) Group::getCurrent()->id) != PS_TAX_EXC;
 
@@ -1077,10 +1151,12 @@ class EmporiqaProductFormatter
             $iso = is_array($currency) ? $currency['iso_code'] : $currency->iso_code;
             $currId = (int) (is_array($currency) ? $currency['id_currency'] : $currency->id);
 
-            if (!isset(self::$currencyObjCache[$currId])) {
-                self::$currencyObjCache[$currId] = is_array($currency) ? new Currency($currId) : $currency;
+            // Per shop: a shop can have its own exchange rate.
+            $currencyKey = $currId . '-' . (int) $shopId;
+            if (!isset(self::$currencyObjCache[$currencyKey])) {
+                self::$currencyObjCache[$currencyKey] = is_array($currency) ? new Currency($currId) : $currency;
             }
-            $currencyObj = self::$currencyObjCache[$currId];
+            $currencyObj = self::$currencyObjCache[$currencyKey];
 
             // Compute the price in THIS currency's own context. getPriceStatic
             // reads the currency from the context to (a) match currency-scoped
@@ -1089,7 +1165,7 @@ class EmporiqaProductFormatter
             // default currency and mathematically converting (the previous
             // approach) silently dropped currency-targeted promotions: the chat
             // would quote the undiscounted converted price.
-            $priceContext = $baseContext->cloneContext();
+            $priceContext = $this->context->cloneContext();
             $priceContext->currency = $currencyObj;
 
             // null: this combination has no row in this shop (a multi-shop store
