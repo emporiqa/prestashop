@@ -70,6 +70,12 @@ class PrestaShopLogger
 
 class Context
 {
+    public $cart;
+
+    public function __construct()
+    {
+        $this->cart = (object) ['id' => 21];
+    }
 }
 
 class Emporiqa
@@ -79,6 +85,14 @@ class Emporiqa
 
     /** @var bool[] the $mintNonce argument of every call */
     public $calls = [];
+
+    /** @var int[] carts the chat's ID was kept with */
+    public $remembered = [];
+
+    public function rememberCartChat($cartId)
+    {
+        $this->remembered[] = $cartId;
+    }
 
     public function getCartApiToken($mintNonce = true)
     {
@@ -184,6 +198,9 @@ $module = new Emporiqa();
 [$status, $body] = call(['action' => 'add', 'token' => 'visitor-own-token', 'product_id' => '7'], $module);
 check('goes through', $body['success'] === true && EmporiqaCartHandler::$called === ['add']);
 check('carries no refusal fields', !isset($body['code']) && !isset($body['token']));
+check('an add keeps the chat with the cart', $module->remembered === [21]);
+call(['action' => 'get', 'token' => 'visitor-own-token'], $module);
+check('looking at the cart does not', $module->remembered === [21]);
 
 echo "Not the Emporiqa module\n";
 [$status, $body] = call(['action' => 'get', 'token' => 'anything'], null);

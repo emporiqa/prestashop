@@ -39,7 +39,7 @@ if (PHP_VERSION_ID >= 80000) {
 class Emporiqa extends Module
 {
     /** Sent as X-Emporiqa-Plugin-Version; keep equal to the $this->version literal (the Addons validator wants a literal there) and config.xml. */
-    public const VERSION = '1.5.0';
+    public const VERSION = '1.6.0';
 
     public const DEFAULT_WEBHOOK_URL = 'https://emporiqa.com/webhooks/sync/';
 
@@ -129,7 +129,7 @@ class Emporiqa extends Module
         $this->name = 'emporiqa';
         $this->module_key = '19a6bf09ba552447feda82c897be7296';
         $this->tab = 'front_office_features';
-        $this->version = '1.5.0';
+        $this->version = '1.6.0';
         $this->author = 'Emporiqa';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = ['min' => '8.1.0', 'max' => '9.99.99'];
@@ -793,6 +793,8 @@ class Emporiqa extends Module
         $strings = [
             'products' => $this->l('products'),
             'pages' => $this->l('pages'),
+            'productsMenu' => $this->l('Products'),
+            'pagesMenu' => $this->l('Pages'),
             'initializing' => $this->l('Starting the sync...'),
             'initFailed' => $this->l('The sync could not start.'),
             'started' => $this->l('Started syncing %1$s.'),
@@ -1739,8 +1741,9 @@ class Emporiqa extends Module
             return;
         }
 
-        // Read now: the cookie belongs to this request.
-        $sessionId = $this->getEmporiqaSessionId();
+        // The cookie is read now because it belongs to this request. A payment
+        // provider's notification has none: then the chat that added to the cart.
+        $sessionId = $this->getEmporiqaSessionId() ?: $this->cartChatSession((int) $order->id_cart);
 
         if (!empty($sessionId)) {
             Db::getInstance()->insert('emporiqa_order_session', [
@@ -1755,6 +1758,54 @@ class Emporiqa extends Module
         }
 
         $this->queueOrderCompleted((int) $order->id, (string) $sessionId);
+    }
+
+    /**
+     * Keep the chat's ID with the cart it added a product to, for an order
+     * the shopper's own browser does not place. Never fails the add.
+     *
+     * @param int $cartId
+     */
+    public function rememberCartChat($cartId)
+    {
+        $sessionId = $this->getEmporiqaSessionId();
+        if ($sessionId === '' || !$cartId) {
+            return;
+        }
+        try {
+            $db = Db::getInstance();
+            $db->insert('emporiqa_cart_session', [
+                'id_cart' => (int) $cartId,
+                'emporiqa_sid' => pSQL($sessionId),
+                'date_add' => date('Y-m-d H:i:s'),
+            ], false, true, Db::ON_DUPLICATE_KEY);
+            $db->delete('emporiqa_cart_session', "date_add < '" . self::cartChatCutoff() . "'");
+        } catch (Throwable $e) {
+            PrestaShopLogger::addLog('[Emporiqa] Chat not kept with the cart: ' . get_class($e), 2, null, 'Emporiqa');
+        }
+    }
+
+    /**
+     * @return string the ID of the chat that added a product to this cart in the last hour, '' when none
+     */
+    private function cartChatSession($cartId)
+    {
+        try {
+            return (string) Db::getInstance()->getValue(
+                'SELECT `emporiqa_sid` FROM `' . _DB_PREFIX_ . 'emporiqa_cart_session` WHERE `id_cart` = ' . (int) $cartId
+                . " AND `date_add` >= '" . self::cartChatCutoff() . "'"
+            );
+        } catch (Throwable $e) {
+            return '';
+        }
+    }
+
+    /**
+     * One hour, as long as the chat's own cookie lives.
+     */
+    private static function cartChatCutoff()
+    {
+        return date('Y-m-d H:i:s', time() - 3600);
     }
 
     /**

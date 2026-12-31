@@ -15,6 +15,8 @@ if (!defined('_PS_VERSION_')) {
 
 class EmporiqaCartHandler
 {
+    private const SEVERAL_LINES = 'This product is in the cart with different texts or files. Please change it on the cart page.';
+
     /** @var Context */
     private $context;
 
@@ -73,6 +75,11 @@ class EmporiqaCartHandler
         }
         if ($variationId && !in_array($variationId, self::shopVariationIds($productId), true)) {
             return $this->errorResponse('Product variation not found.');
+        }
+
+        // The chat has no field for the text or file this product needs.
+        if ($product->getRequiredCustomizableFields()) {
+            return $this->errorResponse('This product needs your text or file. Please add it to the cart on its product page.');
         }
 
         if (!$this->inStock($product, $variationId, $quantity)) {
@@ -135,25 +142,15 @@ class EmporiqaCartHandler
 
         $this->ensureCart();
 
-        // Find current quantity in cart
-        $cartProducts = $this->context->cart->getProducts();
-        $currentQty = 0;
-        $found = false;
-
-        foreach ($cartProducts as $cartProduct) {
-            if ((int) $cartProduct['id_product'] === $productId
-                && (int) $cartProduct['id_product_attribute'] === $variationId) {
-                $currentQty = (int) $cartProduct['cart_quantity'];
-                $found = true;
-                break;
-            }
-        }
-
-        if (!$found) {
+        $lines = $this->cartLines($productId, $variationId);
+        if (!$lines) {
             return $this->errorResponse('Item not found in cart.');
         }
+        if (count($lines) > 1) {
+            return $this->errorResponse(self::SEVERAL_LINES);
+        }
 
-        $diff = $quantity - $currentQty;
+        $diff = $quantity - reset($lines);
         if ($diff === 0) {
             return $this->successResponse();
         }
@@ -163,7 +160,7 @@ class EmporiqaCartHandler
             abs($diff),
             $productId,
             $variationId ?: null,
-            false,
+            key($lines) ?: false,
             $operator,
         );
 
@@ -193,7 +190,12 @@ class EmporiqaCartHandler
 
         $this->ensureCart();
 
-        $result = $this->context->cart->deleteProduct($productId, $variationId ?: 0);
+        $lines = $this->cartLines($productId, $variationId);
+        if (count($lines) > 1) {
+            return $this->errorResponse(self::SEVERAL_LINES);
+        }
+
+        $result = $this->context->cart->deleteProduct($productId, $variationId ?: 0, (int) key($lines));
 
         if (!$result) {
             return $this->errorResponse('Failed to remove item.');
@@ -215,6 +217,7 @@ class EmporiqaCartHandler
                 $this->context->cart->deleteProduct(
                     (int) $product['id_product'],
                     (int) $product['id_product_attribute'],
+                    (int) $product['id_customization'],
                 );
             }
         }
@@ -255,6 +258,8 @@ class EmporiqaCartHandler
 
         $cartProducts = $this->context->cart->getProducts(true);
         $items = [];
+        // As the cart page decides it: a customer group may see prices tax excluded.
+        $withTax = (new TaxConfiguration())->includeTaxes();
 
         foreach ($cartProducts as $product) {
             $productId = (int) $product['id_product'];
@@ -281,9 +286,9 @@ class EmporiqaCartHandler
             $items[] = [
                 'product_id' => 'product-' . $productId,
                 'variation_id' => $paId ? 'variation-' . $paId : null,
-                'name' => $product['name'] ?? '',
+                'name' => ($product['name'] ?? '') . (!empty($product['attributes_small']) ? ' - ' . $product['attributes_small'] : ''),
                 'quantity' => (int) $product['cart_quantity'],
-                'unit_price' => (float) ($product['price_wt'] ?? 0),
+                'unit_price' => (float) ($product[$withTax ? 'price_wt' : 'price'] ?? 0),
                 'image_url' => $imageUrl,
                 'product_url' => $this->context->link->getProductLink($productId),
             ];
@@ -295,7 +300,7 @@ class EmporiqaCartHandler
         return [
             'items' => $items,
             'item_count' => (int) array_sum(array_column($cartProducts, 'cart_quantity')),
-            'total' => (float) $this->context->cart->getOrderTotal(true),
+            'total' => (float) $this->context->cart->getOrderTotal($withTax),
             'currency' => $currencyIso,
         ];
     }
@@ -330,6 +335,24 @@ class EmporiqaCartHandler
         }
 
         return $ids;
+    }
+
+    /**
+     * The cart's lines of one product or combination. The chat names only the
+     * product, so with more than one line it cannot say which it means.
+     *
+     * @return array<int, int> id_customization (0 for a plain line) => quantity
+     */
+    private function cartLines($productId, $variationId)
+    {
+        $lines = [];
+        foreach ($this->context->cart->getProducts() as $line) {
+            if ((int) $line['id_product'] === $productId && (int) $line['id_product_attribute'] === $variationId) {
+                $lines += [(int) $line['id_customization'] => (int) $line['cart_quantity']];
+            }
+        }
+
+        return $lines;
     }
 
     /**

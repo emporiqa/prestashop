@@ -6,7 +6,7 @@
 
 **The AI shop assistant.** Shoppers describe what they need or upload a photo, and it finds matching products in your catalog, compares them with your prices and stock, recommends one and adds it to the cart. Checkout stays on your shop. After the purchase, it answers from your CMS pages and shows customers where their order is, with the carrier's tracking link. It answers in 65 languages, and says so when you don't sell something.
 
-**The help desk.** Every chat, customer email and message is in one Emporiqa dashboard, where everyone sees who has which customer. Anyone on your team can take over a chat and hand it back to the AI. The Waiting page lists what needs a person, with a reply target for customer emails. Customers can write on WhatsApp, Messenger, Instagram and Telegram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, and your Facebook Page with its linked Instagram professional account in your Emporiqa dashboard, and the same assistant answers there with product cards and reply buttons ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). For customer emails, connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Your team checks the draft and sends it from your own address. On Gmail, Google Workspace and Microsoft, once you switch order lookups on, your team also sees the PrestaShop order an email names, and with module 1.5.0 or later that customer's recent orders. Automatic replies work on the same three, are off until you switch them on, cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Emporiqa never refunds, cancels or changes an order.
+**The help desk.** Every chat, customer email and message is in one Emporiqa dashboard, where everyone sees who has which customer. Anyone on your team can take over a chat and hand it back to the AI. Tickets lists what needs a person, with a reply target for customer emails. Customers can write on WhatsApp, Messenger, Instagram and Telegram: connect your shop's own WhatsApp Business number (through Meta's sign-in, with no separate WhatsApp provider), your Telegram bot, and your Facebook Page with its linked Instagram professional account in your Emporiqa dashboard, and the same assistant answers there with product cards and reply buttons ([WhatsApp](https://emporiqa.com/whatsapp-chatbot/), [all messaging apps](https://emporiqa.com/messaging-apps/)). For customer emails, connect your shop's mailbox (Gmail, Google Workspace, Microsoft 365, Outlook.com, IONOS, Strato, OVHcloud or any IMAP mailbox) and Emporiqa drafts each reply from your catalog and pages, in the customer's language. Your team checks the draft and sends it from your own address. On Gmail, Google Workspace and Microsoft, once you switch order lookups on, your team also sees the PrestaShop order an email names, and with module 1.5.0 or later that customer's recent orders. Automatic replies work on the same three, are off until you switch them on, cover only topics your team has already answered many times without changing the draft, and each waits 10 minutes so anyone can stop it. Emporiqa never refunds, cancels or changes an order.
 
 Pay per conversation, with unlimited team members and no seat fees. Emporiqa is built and run by Rosel Group LTD, an EU software company in Sofia, Bulgaria, founded by Rosen Hristov, a former agency CTO, and stores its data in Germany.
 
@@ -173,6 +173,7 @@ emporiqa/
 │       ├── admin/sync_tab.tpl        # Sync tab template
 │       ├── admin/sync_health_line.tpl # Last full sync line on the Sync tab
 │       └── hook/header.tpl           # Widget embed (displayHeader hook)
+├── translations/de.php               # German back-office translation
 ├── translations/fr.php               # French back-office translation
 └── upgrade/                          # Version upgrade scripts
 ```
@@ -245,7 +246,6 @@ The module is paid on PrestaShop Addons and free on [GitHub](https://github.com/
 
 ## Known issues
 
-- The messages written by the **Sync** and **Test Connection** buttons, and the one-click connect error messages, are in English only. The rest of the configuration page is available in English and French.
 - The controllers under `controllers/` and `emporiqa.php` keep PHP 7 syntax (no trailing commas in calls or parameters), so a shop left on PHP 7 gets a clean error instead of a fatal one; the PHP 8 code lives in `classes/`.
 - The full list, with technical detail, is in [CHANGELOG.md](CHANGELOG.md).
 

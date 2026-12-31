@@ -72,6 +72,10 @@ class EmporiqaCartApiEndpoint
             $result = ['success' => false, 'error' => 'An unexpected error occurred.'];
         }
 
+        if (!empty($result['success']) && $action === 'add' && $this->module instanceof Emporiqa) {
+            $this->module->rememberCartChat((int) $this->context->cart->id);
+        }
+
         if (!empty($result['success']) && in_array($action, self::MUTATIONS, true)) {
             $result['ps_cart'] = $this->controller->presentCartForTheme();
         }

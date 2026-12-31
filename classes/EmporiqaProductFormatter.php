@@ -120,7 +120,7 @@ class EmporiqaProductFormatter
         $combinationsByLang = [];
         $hasCombinations = false;
         foreach ($allLangIds as $iso => $langId) {
-            $combos = $product->getAttributeCombinations($langId);
+            $combos = $this->getCombinations($product, $langId);
             if (!empty($combos)) {
                 $hasCombinations = true;
             }
@@ -210,21 +210,12 @@ class EmporiqaProductFormatter
                 $names[$iso] = $name ?: '';
 
                 $desc = is_array($shopProduct->description) ? ($shopProduct->description[$langId] ?? reset($shopProduct->description)) : $shopProduct->description;
-                $descriptions[$iso] = $desc ?: '';
+                $short = is_array($shopProduct->description_short) ? ($shopProduct->description_short[$langId] ?? reset($shopProduct->description_short)) : $shopProduct->description_short;
+                $descriptions[$iso] = self::withSummary((string) $short, $desc ?: '');
 
                 $links[$iso] = $this->getProductLink($shopLink, $shopProduct, $langId, $shopId);
 
-                $features = $shopProduct->getFrontFeatures($langId);
-                $featureMap = [];
-                if (!empty($features)) {
-                    foreach ($features as $feature) {
-                        $fName = $feature['name'] ?? '';
-                        $fValue = $feature['value'] ?? '';
-                        if ($fName && $fValue) {
-                            $featureMap[$fName] = $fValue;
-                        }
-                    }
-                }
+                $featureMap = self::featureMap($shopProduct->getFrontFeatures($langId) ?: []);
                 $attributes[$iso] = !empty($featureMap) ? $featureMap : new stdClass();
 
                 $categories[$iso] = $this->getCategoryPaths($shopProduct, $langId, $shopId);
@@ -448,11 +439,11 @@ class EmporiqaProductFormatter
         // attribute_lang) fall back to any active language so a product with
         // combinations is never misread as simple, mirroring format().
         $defaultLangId = (int) Configuration::get('PS_LANG_DEFAULT');
-        $combos = $product->getAttributeCombinations($defaultLangId);
+        $combos = $this->getCombinations($product, $defaultLangId);
         if (empty($combos)) {
             foreach ($contexts as $ctx) {
                 foreach ($ctx['languages'] as $langId) {
-                    $combos = $product->getAttributeCombinations((int) $langId);
+                    $combos = $this->getCombinations($product, (int) $langId);
                     if (!empty($combos)) {
                         break 2;
                     }
@@ -556,7 +547,7 @@ class EmporiqaProductFormatter
         foreach ($comboGroup as $combo) {
             $groupName = $combo['group_name'] ?? '';
             $attrName = $combo['attribute_name'] ?? '';
-            if ($groupName && $attrName) {
+            if ($groupName && $attrName !== '') {
                 $defaultAttributes[$groupName] = $attrName;
             }
         }
@@ -601,7 +592,7 @@ class EmporiqaProductFormatter
                         if ((int) $lc['id_product_attribute'] === (int) $paId) {
                             $gn = $lc['group_name'] ?? '';
                             $an = $lc['attribute_name'] ?? '';
-                            if ($gn && $an) {
+                            if ($gn && $an !== '') {
                                 $langAttributes[$gn] = $an;
                             }
                         }
@@ -705,6 +696,84 @@ class EmporiqaProductFormatter
         }
 
         return $data;
+    }
+
+    /**
+     * Feature name => value. A feature with several values comes as one row
+     * per value and is sent as one text, in the order the product page lists
+     * them: PrestaShop 8 sorts them there, 9 already in its query. With "All
+     * shops" or a shop group chosen, PrestaShop returns every row once per
+     * shop, so each value is taken once.
+     *
+     * @param array $features Product::getFrontFeatures() rows
+     *
+     * @return array<string, string>
+     */
+    private static function featureMap(array $features)
+    {
+        $values = [];
+        foreach ($features as $feature) {
+            $name = $feature['name'] ?? '';
+            $value = $feature['value'] ?? '';
+            if ($name && $value !== '') {
+                $values[$name][$value] = $value;
+            }
+        }
+
+        return array_map(function (array $list) {
+            if (version_compare(_PS_VERSION_, '9.0.0', '<')) {
+                sort($list, SORT_NATURAL);
+            }
+
+            return implode(', ', $list);
+        }, $values);
+    }
+
+    /**
+     * The description, after the product page's Summary unless its text
+     * already holds it.
+     *
+     * @param string $summary
+     * @param string $description
+     *
+     * @return string
+     */
+    private static function withSummary($summary, $description)
+    {
+        $text = function ($html) {
+            return preg_replace('/\s+/u', '', html_entity_decode(strip_tags($html), ENT_QUOTES, 'UTF-8'));
+        };
+        $summaryText = (string) $text($summary);
+        if ($summaryText === '' || strpos((string) $text($description), $summaryText) !== false) {
+            return $description;
+        }
+
+        return trim($summary . "\n" . $description);
+    }
+
+    /**
+     * The combinations of every shop: PrestaShop returns only those of the
+     * shop chosen in the back office, and what is not sent is deleted at the
+     * end of a full sync. Which shop sells which is getCombinationShopIds().
+     *
+     * @param Product $product
+     * @param int $langId
+     *
+     * @return array
+     */
+    private function getCombinations(Product $product, $langId)
+    {
+        if (!Shop::isFeatureActive()) {
+            return $product->getAttributeCombinations($langId);
+        }
+        $context = Shop::getContext();
+        $contextId = Shop::getContextShopID() ?: Shop::getContextShopGroupID();
+        Shop::setContext(Shop::CONTEXT_ALL);
+        try {
+            return $product->getAttributeCombinations($langId);
+        } finally {
+            Shop::setContext($context, $contextId);
+        }
     }
 
     /**

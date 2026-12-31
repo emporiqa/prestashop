@@ -29,6 +29,17 @@ function bqSQL($string)
     return str_replace('`', '\`', pSQL($string));
 }
 
+class PrestaShopLogger
+{
+    /** @var string[] */
+    public static $messages = [];
+
+    public static function addLog($message)
+    {
+        self::$messages[] = $message;
+    }
+}
+
 class FakeDb
 {
     /** @var array<string, array{columns: string[], indexes: string[]}> */
@@ -39,10 +50,17 @@ class FakeDb
 
     public $failOn;
 
+    /** @var bool a failed query throws, as in PrestaShop's debug mode */
+    public $throws = false;
+
     public function execute($sql)
     {
         $this->log[] = $sql;
         if ($this->failOn !== null && strpos($sql, $this->failOn) !== false) {
+            if ($this->throws) {
+                throw new Exception('Query refused');
+            }
+
             return false;
         }
 
@@ -114,6 +132,7 @@ function check($label, $condition)
 
 $expected = [
     'ps_emporiqa_order_session' => ['id_order', 'emporiqa_sid', 'date_add'],
+    'ps_emporiqa_cart_session' => ['id_cart', 'emporiqa_sid', 'date_add'],
     'ps_emporiqa_order_tracked' => ['id_order', 'date_add'],
     'ps_emporiqa_connect_nonce' => ['state_hash', 'verifier', 'created_at', 'exchanging_at'],
     'ps_emporiqa_action_request' => ['request_hash', 'http_code', 'response', 'created_at'],
@@ -123,7 +142,7 @@ $expected = [
 echo "Scenario 1: empty database gets every table, nothing altered\n";
 $db = new FakeDb();
 check('ensure succeeds', EmporiqaSchema::ensure($db) === true);
-check('all five tables exist', array_keys($db->tables) == array_keys($expected));
+check('all six tables exist', array_keys($db->tables) == array_keys($expected));
 foreach ($expected as $table => $columns) {
     check("$table has its columns", $db->tables[$table]['columns'] === $columns);
 }
@@ -144,7 +163,7 @@ $alters = $db->alters();
 check('exactly one ALTER', count($alters) === 1);
 check('added after created_at, nullable', isset($alters[0])
     && strpos($alters[0], '`exchanging_at` INT(10) UNSIGNED NULL DEFAULT NULL AFTER `created_at`') !== false);
-check('missing tables created alongside', count($db->tables) === 5);
+check('missing tables created alongside', count($db->tables) === 6);
 
 echo "Scenario 3: a leftover table missing its index gets it back\n";
 $db = new FakeDb();
@@ -168,6 +187,19 @@ $db->tables['ps_emporiqa_connect_nonce'] = ['columns' => ['state_hash', 'verifie
 $db->failOn = 'ADD `exchanging_at`';
 check('ensure returns false', EmporiqaSchema::ensure($db) === false);
 
+echo "Scenario 5b: only the table that helps to count sales may be missing\n";
+foreach ([false, true] as $throws) {
+    $db = new FakeDb();
+    $db->failOn = 'CREATE TABLE IF NOT EXISTS `ps_emporiqa_cart_session`';
+    $db->throws = $throws;
+    PrestaShopLogger::$messages = [];
+    check('the install succeeds without it, every other table exists, one log line', EmporiqaSchema::ensure($db) === true
+        && count($db->tables) === 5 && count(PrestaShopLogger::$messages) === 1);
+}
+$db = new FakeDb();
+$db->failOn = 'CREATE TABLE IF NOT EXISTS `ps_emporiqa_order_session`';
+check('any other missing table fails the install', EmporiqaSchema::ensure($db) === false);
+
 echo "Scenario 6: dropAll removes every module table\n";
 $db = new FakeDb();
 EmporiqaSchema::ensure($db);
@@ -175,8 +207,9 @@ check('dropAll succeeds', EmporiqaSchema::dropAll($db) === true);
 check('no tables left', $db->tables === []);
 
 echo "Scenario 7: the table list, which uninstall drops, names every module table\n";
-check('tables() lists exactly the five module tables', array_keys(EmporiqaSchema::tables()) === [
+check('tables() lists exactly the six module tables', array_keys(EmporiqaSchema::tables()) === [
     'emporiqa_order_session',
+    'emporiqa_cart_session',
     'emporiqa_order_tracked',
     'emporiqa_connect_nonce',
     'emporiqa_action_request',

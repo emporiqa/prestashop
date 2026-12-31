@@ -51,12 +51,9 @@
         log.classList.add('visible');
         var p = document.createElement('p');
         p.className = 'log-entry log-info';
-        // Menu names in the Emporiqa dashboard, which is in English. Not
-        // translated: PrestaShop's fallback would turn "Products" into its
-        // own catalog term ("Artikel"), which the dashboard does not show.
         var links = {
-            '%1$s': dashboardLink(baseUrl + '/platform/products/', 'Products'),
-            '%2$s': dashboardLink(baseUrl + '/platform/pages/', 'Pages'),
+            '%1$s': dashboardLink(baseUrl + '/platform/products/', t('productsMenu')),
+            '%2$s': dashboardLink(baseUrl + '/platform/pages/', t('pagesMenu')),
         };
         var text = t('processing');
         // The translation decides where the two links sit in the sentence.

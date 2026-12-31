@@ -8,7 +8,8 @@
  * for order and not hidden everywhere, when the combination asked for
  * belongs to that product in this shop, and while the stock covers what the
  * cart already holds plus the new quantity (unless the product may be
- * ordered out of stock). A refused add never reaches Cart::updateQty. Without
+ * ordered out of stock), and not when the product needs a text or file the
+ * chat cannot give. A refused add never reaches Cart::updateQty. Without
  * this a shopper could put into their cart a product their group may not
  * buy, which checkout does not check again.
  *
@@ -43,6 +44,7 @@ class Product
     public $visibility = 'both';
     public $shop = true;
     public $groups = [];
+    public $required_fields = [];
 
     public function __construct($id)
     {
@@ -51,6 +53,11 @@ class Product
                 $this->$name = $value;
             }
         }
+    }
+
+    public function getRequiredCustomizableFields()
+    {
+        return $this->required_fields;
     }
 
     public function isAssociatedToShop()
@@ -156,6 +163,14 @@ class Link
     }
 }
 
+class TaxConfiguration
+{
+    public function includeTaxes()
+    {
+        return true;
+    }
+}
+
 class Context
 {
     public $cart;
@@ -209,6 +224,8 @@ check('not available for order', refused(add(['available_for_order' => false])))
 check('hidden everywhere', refused(add(['visibility' => 'none'])));
 check('catalog only is still added', added(add(['visibility' => 'catalog'])));
 check('inactive', refused(add(['active' => false])));
+$engraving = add(['required_fields' => [['id_customization_field' => '3', 'type' => '1']]]);
+check('needs a text or file, and says where to add it', refused($engraving) && strpos($engraving[0]['error'], 'product page') !== false);
 
 echo "Scenario 3: the combination must be this product's, in this shop\n";
 Fixtures::$combinationStock = [11 => 5, 12 => 5, 99 => 5];

@@ -14,7 +14,9 @@
  *   not sent at all; the stock-only event follows the same rule;
  * - the parent's stock in a shop is the sum of the combinations sold there,
  *   it quotes a combination sold there, and in a shop that sells none of its
- *   combinations it is the simple product that shop sells.
+ *   combinations it is the simple product that shop sells;
+ * - it is the same whichever shop is chosen in the back office, which is put
+ *   back afterwards: PrestaShop lists only that shop's combinations.
  *
  * Self-contained (no PHPUnit, no PrestaShop): PrestaShop classes are stubbed
  * and the real EmporiqaProductFormatter is loaded.
@@ -72,9 +74,36 @@ class Shop
         $this->id = $id;
     }
 
+    public const CONTEXT_SHOP = 1;
+    public const CONTEXT_GROUP = 2;
+    public const CONTEXT_ALL = 4;
+
+    /** @var array{0: int, 1: int|null} */
+    public static $context = [self::CONTEXT_ALL, null];
+
     public static function isFeatureActive()
     {
         return true;
+    }
+
+    public static function getContext()
+    {
+        return self::$context[0];
+    }
+
+    public static function setContext($type, $id = null)
+    {
+        self::$context = [$type, $id];
+    }
+
+    public static function getContextShopID()
+    {
+        return self::$context[0] === self::CONTEXT_SHOP ? self::$context[1] : null;
+    }
+
+    public static function getContextShopGroupID()
+    {
+        return self::$context[0] === self::CONTEXT_GROUP ? self::$context[1] : null;
     }
 }
 
@@ -228,6 +257,7 @@ class Product
     public $id;
     public $reference = 'TEE';
     public $name = [1 => 'Emporiqa test tee', 2 => 'Emporiqa Test-Shirt'];
+    public $description_short = [1 => '', 2 => ''];
     public $description = [1 => 'Soft cotton.', 2 => 'Weiche Baumwolle.'];
     public $link_rewrite = [1 => 'emporiqa-test-tee', 2 => 'emporiqa-test-shirt'];
     public $minimal_quantity = 1;
@@ -252,11 +282,14 @@ class Product
         }
     }
 
-    // As PrestaShop answers in the "all shops" context: every combination with a row in any shop.
+    // As PrestaShop answers: in the "all shops" context every combination, else those of the shop chosen.
     public function getAttributeCombinations($langId)
     {
         $rows = [];
         foreach ([7 => 'M', 8 => 'L', 9 => 'XL'] as $paId => $size) {
+            if (Shop::$context[0] !== Shop::CONTEXT_ALL && !in_array(Shop::$context[1], Db::$combinationShops[$paId], true)) {
+                continue;
+            }
             $rows[] = [
                 'id_product_attribute' => $paId,
                 'group_name' => $langId === 2 ? 'Größe' : 'Size',
@@ -382,6 +415,13 @@ check('variation-7 in shops 1 and 2, variation-8 in shop 1, no variation-9', $av
     'variation-7' => ['shop-1', 'shop-2'],
     'variation-8' => ['shop-1'],
 ]);
+
+echo "Scenario 5: the shop chosen in the back office changes nothing\n";
+foreach ([[Shop::CONTEXT_SHOP, 2], [Shop::CONTEXT_GROUP, 1]] as $chosen) {
+    Shop::$context = $chosen;
+    $same = formatter()->format(new Product(12)) == array_values($items);
+    check('every combination is sent, and the choice is put back', $same && Shop::$context === $chosen);
+}
 
 if ($failures > 0) {
     echo "\n{$failures} assertion(s) FAILED\n";

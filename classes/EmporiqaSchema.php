@@ -39,6 +39,16 @@ class EmporiqaSchema
                 'primary' => ['id_order'],
                 'indexes' => [],
             ],
+            // The chat that added a product to a cart, kept for an hour.
+            'emporiqa_cart_session' => [
+                'columns' => [
+                    'id_cart' => 'INT(10) UNSIGNED NOT NULL',
+                    'emporiqa_sid' => 'VARCHAR(128) NOT NULL',
+                    'date_add' => 'DATETIME NOT NULL',
+                ],
+                'primary' => ['id_cart'],
+                'indexes' => ['idx_date_add' => ['date_add']],
+            ],
             'emporiqa_order_tracked' => [
                 'columns' => [
                     'id_order' => 'INT(10) UNSIGNED NOT NULL',
@@ -84,7 +94,9 @@ class EmporiqaSchema
     }
 
     /**
-     * Create missing tables, then add missing columns and indexes.
+     * Create missing tables, then add missing columns and indexes. Only
+     * emporiqa_cart_session may fail: it helps to count chat sales, and the
+     * module works without it.
      *
      * @param Db|null $db
      *
@@ -95,33 +107,58 @@ class EmporiqaSchema
         $db = $db ?: Db::getInstance();
 
         foreach (self::tables() as $name => $definition) {
-            $table = _DB_PREFIX_ . $name;
-
-            if (!$db->execute(self::createTableSql($table, $definition))) {
-                return false;
-            }
-
-            // Columns are added in definition order, each AFTER its
-            // predecessor, so a repaired table matches a fresh one.
-            $previous = null;
-            foreach ($definition['columns'] as $column => $type) {
-                if (!self::hasColumn($db, $table, $column)) {
-                    $sql = 'ALTER TABLE `' . bqSQL($table) . '` ADD `' . bqSQL($column) . '` ' . $type
-                        . ($previous === null ? ' FIRST' : ' AFTER `' . bqSQL($previous) . '`');
-                    if (!$db->execute($sql)) {
-                        return false;
-                    }
-                }
-                $previous = $column;
-            }
-
-            foreach ($definition['indexes'] as $index => $columns) {
-                if (!self::hasIndex($db, $table, $index)
-                    && !$db->execute('ALTER TABLE `' . bqSQL($table) . '` ADD KEY `' . bqSQL($index) . '` ('
-                        . self::columnList($columns) . ')')
-                ) {
+            if ($name !== 'emporiqa_cart_session') {
+                if (!self::ensureTable($db, _DB_PREFIX_ . $name, $definition)) {
                     return false;
                 }
+                continue;
+            }
+            try {
+                $ok = self::ensureTable($db, _DB_PREFIX_ . $name, $definition);
+            } catch (Throwable $e) {
+                $ok = false;
+            }
+            if (!$ok) {
+                PrestaShopLogger::addLog('[Emporiqa] Table ' . $name . ' could not be created. The module works without it.', 2, null, 'Emporiqa');
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param Db $db
+     * @param string $table prefixed table name
+     * @param array $definition
+     *
+     * @return bool
+     */
+    private static function ensureTable($db, $table, array $definition)
+    {
+        if (!$db->execute(self::createTableSql($table, $definition))) {
+            return false;
+        }
+
+        // Columns are added in definition order, each AFTER its
+        // predecessor, so a repaired table matches a fresh one.
+        $previous = null;
+        foreach ($definition['columns'] as $column => $type) {
+            if (!self::hasColumn($db, $table, $column)) {
+                $sql = 'ALTER TABLE `' . bqSQL($table) . '` ADD `' . bqSQL($column) . '` ' . $type
+                    . ($previous === null ? ' FIRST' : ' AFTER `' . bqSQL($previous) . '`');
+                if (!$db->execute($sql)) {
+                    return false;
+                }
+            }
+            $previous = $column;
+        }
+
+        foreach ($definition['indexes'] as $index => $columns) {
+            if (!self::hasIndex($db, $table, $index)
+                && !$db->execute('ALTER TABLE `' . bqSQL($table) . '` ADD KEY `' . bqSQL($index) . '` ('
+                    . self::columnList($columns) . ')')
+            ) {
+                return false;
             }
         }
 
